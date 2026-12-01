@@ -16,6 +16,8 @@ HTML 파일 난이도(Grade) 평가 + 주요 기능 추출 스크립트
   6. 결과를 result.csv에 기록한다.
      (no, id, filename, new_filename, grade, grade_memo, functions, flow_count,
       function_evidence, simulation_flows)
+     - filename : 원래 파일명. 처음 실행할 때의 이름을 적고, 이름을 바꾼 뒤 다시 실행해도
+                  이전 result.csv에서 이어받아 맨 처음 이름을 그대로 유지한다.
   7. [rename 연동] result.csv를 rename_html.py가 그대로 읽을 수 있게 한다.
      - id           : 파일명을 "_"로 나눈 맨 앞 숫자 (rename_html.py가 파일을 찾는 번호)
      - new_filename : 바꿀 파일명. 규칙 {id 3자리}_{날짜}_{작성자}.html 로 자동으로 채운다.
@@ -38,6 +40,7 @@ from bs4 import BeautifulSoup
 # ──────────────────────────────────────────────
 HTML_FOLDER = "html_input_files"          # HTML 파일이 들어 있는 폴더
 OUTPUT_CSV = "result.csv"     # 결과 CSV 파일명 (rename_html.py의 CSV_FILE과 같아야 함)
+OUTPUT_CSV_NO_RENAME = "result_no_rename.csv"   # rename 안 할 때 결과 파일명 (result.csv에 적어 둔 new_filename을 덮어쓰지 않도록 따로 저장)
 
 # [rename 연동] new_filename 자동 채움 규칙:  {id 3자리}_{날짜}_{작성자}.html
 #   예) id 151 → 151_20261022_sklee.html
@@ -751,48 +754,78 @@ def make_new_filename(file_id):
     return ""
 
 
-def carry_over_new_filenames(csv_path, html_files):
+def read_previous_rows(csv_path, strict=True):
     """
-    이전 result.csv에 적어 둔 new_filename을 이어받는다.
-    (다시 실행할 때 직접 적은 새 이름이 지워지지 않게 하기 위함)
-      ① 파일명이 그대로면 그 행의 값을 그대로 쓴다.
-      ② 파일명이 바뀌었으면 같은 id끼리 이어 준다. (예: 1_a.html → 001_b.html)
-         같은 id가 여러 개라 어느 쪽인지 알 수 없으면 이어받지 않는다.
-    돌려주는 값: {지금 파일명: 이어받을 new_filename}
+    이전 result.csv의 행을 읽는다. (없으면 빈 목록)
+      strict=True  : 읽지 못하면 멈춘다. (적어 둔 new_filename·원래 파일명이 지워지는 것 방지)
+      strict=False : 읽지 못하면 경고만 하고 빈 목록으로 진행한다. (rename 안 하는 모드용)
     """
     if not os.path.isfile(csv_path):
-        return {}
+        return []
     for enc in ("utf-8-sig", "cp949"):       # 엑셀에서 다시 저장한 CSV(cp949)도 읽는다
         try:
             with open(csv_path, newline="", encoding=enc) as f:
-                old_rows = list(csv.DictReader(f))
-            break
+                return list(csv.DictReader(f))
         except UnicodeDecodeError:
             continue
-    else:
+    if strict:
         print(f"[오류] 기존 '{csv_path}'를 읽을 수 없습니다. (utf-8 / cp949 모두 실패)")
-        print("       적어 둔 new_filename이 지워질 수 있어 멈춥니다. 파일을 옮기거나 지운 뒤 다시 실행하세요.")
+        print("       적어 둔 new_filename과 원래 파일명이 지워질 수 있어 멈춥니다. 파일을 옮기거나 지운 뒤 다시 실행하세요.")
         raise SystemExit(1)
+    print(f"[경고] 기존 '{csv_path}'를 읽을 수 없어 원래 파일명을 이어받지 않습니다. (filename = 지금 파일명)")
+    return []
 
-    old = {}                                 # {이전 파일명: 적어 둔 new_filename}
-    for row in old_rows:
-        name = (row.get("filename") or "").strip()
-        if name:
-            old[name] = (row.get("new_filename") or "").strip()
 
-    kept = {name: old[name] for name in html_files if name in old}       # ① 파일명이 그대로
+def match_previous_rows(html_files, old_rows):
+    """
+    지금 폴더의 파일마다 이전 result.csv의 어느 행인지 찾는다.
+      ① 지금 파일명 == 이전 filename      (아직 이름을 바꾸지 않음)
+      ② 지금 파일명 == 이전 new_filename  (rename_html.py로 이름을 바꿈)
+      ③ 위 둘로 못 찾으면 같은 id끼리 이어 준다. (예: 1_a.html → 001_b.html)
+         같은 id가 여러 개라 어느 쪽인지 알 수 없으면 이어받지 않는다.
+    이전 행 하나는 파일 하나에만 이어 준다.
+    돌려주는 값: {지금 파일명: 이전 행}
+    """
+    rows = [row for row in old_rows if (row.get("filename") or "").strip()]
+    matched, used = {}, set()
 
-    gone, fresh = {}, {}                     # ② 파일명이 바뀐 것만 id로 묶는다
-    for name, new_name in old.items():       #    gone : 사라진 이전 파일의 new_filename
-        if name not in kept and new_name:
-            gone.setdefault(get_file_id(name), []).append(new_name)
-    for name in html_files:                  #    fresh: 이전 CSV에 없던 지금 파일
-        if name not in kept:
-            fresh.setdefault(get_file_id(name), []).append(name)
-    for file_id, names in fresh.items():
-        if file_id != "" and len(names) == 1 and len(gone.get(file_id, [])) == 1:
-            kept[names[0]] = gone[file_id][0]
-    return kept
+    for column in ("filename", "new_filename"):          # ①, ②
+        where = {}                                       # {값: [그 값을 가진 행 번호]}
+        for i, row in enumerate(rows):
+            value = (row.get(column) or "").strip()
+            if value:
+                where.setdefault(value, []).append(i)
+        for name in html_files:
+            if name in matched:
+                continue
+            candidates = [i for i in where.get(name, []) if i not in used]
+            if len(candidates) == 1:
+                matched[name] = rows[candidates[0]]
+                used.add(candidates[0])
+
+    left_rows, left_files = {}, {}                       # ③ 남은 것끼리 id로 묶기
+    for i, row in enumerate(rows):
+        if i not in used:
+            left_rows.setdefault(get_file_id(row["filename"].strip()), []).append(i)
+    for name in html_files:
+        if name not in matched:
+            left_files.setdefault(get_file_id(name), []).append(name)
+    for file_id, names in left_files.items():
+        candidates = left_rows.get(file_id, [])
+        if file_id != "" and len(names) == 1 and len(candidates) == 1:
+            matched[names[0]] = rows[candidates[0]]
+    return matched
+
+
+def original_filenames(html_files, matched):
+    """filename 열에 적을 원래 파일명: 이전 행이 있으면 그 행의 filename, 없으면 지금 파일명"""
+    return {name: (matched[name].get("filename") or "").strip() if name in matched else name
+            for name in html_files}
+
+
+def carry_over_new_filenames(matched):
+    """이전 result.csv에 적어 둔 new_filename을 이어받는다. {지금 파일명: new_filename}"""
+    return {name: (row.get("new_filename") or "").strip() for name, row in matched.items()}
 
 
 def short_list(items, limit=5):
@@ -844,6 +877,16 @@ def fill_new_filenames(html_files, carried):
 # 실행 부분
 # ──────────────────────────────────────────────
 if __name__ == "__main__":
+    # ★ 실행 모드 선택 ─────────────────────────────
+    #   True  : rename 연동 O → id, new_filename 열을 채워 OUTPUT_CSV(result.csv)에 저장
+    #           (이어서 python rename_html.py 실행 가능)
+    #   False : rename 연동 X → 난이도 평가·기능 추출만 해서 OUTPUT_CSV_NO_RENAME에 저장
+    #           (id, new_filename 열 없음 / result.csv는 건드리지 않음)
+    USE_RENAME = True
+    # ─────────────────────────────────────────────
+    output_csv = OUTPUT_CSV if USE_RENAME else OUTPUT_CSV_NO_RENAME
+    print(f"[모드] rename 연동 {'O' if USE_RENAME else 'X'} → '{output_csv}'에 저장합니다.\n")
+
     # 1. 폴더 확인 및 파일명 읽기
     if not os.path.isdir(HTML_FOLDER):
         print(f"[오류] '{HTML_FOLDER}' 폴더를 찾을 수 없습니다.")
@@ -852,14 +895,27 @@ if __name__ == "__main__":
     html_files = get_html_files(HTML_FOLDER)
     print(f"'{HTML_FOLDER}' 폴더에서 HTML 파일 {len(html_files)}개를 찾았습니다.\n")
 
+    # 이전 result.csv와 지금 파일을 짝지어 원래 파일명(filename 열)을 이어받는다.
+    #   rename 안 하는 모드에서도 result.csv는 읽기만 한다. (덮어쓰지 않음)
+    old_rows = read_previous_rows(OUTPUT_CSV, strict=USE_RENAME)
+    matched = match_previous_rows(html_files, old_rows)
+    original_names = original_filenames(html_files, matched)
+    renamed_count = sum(1 for name in html_files if original_names[name] != name)
+
     # [rename 연동] new_filename 정하기: 규칙(NEW_NAME_DATES)이 먼저, 표에 없으면 이전 result.csv에 적어 둔 값
-    carried = carry_over_new_filenames(OUTPUT_CSV, html_files)
-    new_names, name_notes = fill_new_filenames(html_files, carried)
+    if USE_RENAME:
+        new_names, name_notes = fill_new_filenames(html_files, carry_over_new_filenames(matched))
+    else:
+        new_names, name_notes = {}, []
 
     # 2~5. 파일을 하나씩 평가해서 결과 모으기
-    FIELDS = ["no", "id", "filename", "new_filename",        # id, new_filename: rename_html.py가 읽는 열
-              "grade", "grade_memo", "functions", "flow_count",
-              "function_evidence", "simulation_flows"]
+    FIELDS = ["no"]
+    if USE_RENAME:
+        FIELDS += ["id", "filename", "new_filename"]     # id, new_filename: rename_html.py가 읽는 열 / filename: 원래 파일명
+    else:
+        FIELDS += ["filename"]                           # filename: 원래 파일명
+    FIELDS += ["grade", "grade_memo", "functions", "flow_count",
+               "function_evidence", "simulation_flows"]
     rows = []
     for no, filename in enumerate(html_files, start=1):
         filepath = os.path.join(HTML_FOLDER, filename)
@@ -871,17 +927,23 @@ if __name__ == "__main__":
                 "flow_count": 0, "function_evidence": "", "simulation_flows": "",
             }
 
-        rows.append({"no": no, "id": get_file_id(filename), "filename": filename,
-                     "new_filename": new_names[filename], **result})
-        print(f"[{no}] {filename} → {result['grade']}  ({result['grade_memo']})")
+        row = {"no": no, "filename": original_names[filename], **result}   # filename = 원래 파일명
+        if USE_RENAME:
+            row["id"] = get_file_id(filename)
+            row["new_filename"] = new_names[filename]
+        rows.append(row)
+        shown = filename if original_names[filename] == filename else f"{filename} (원래: {original_names[filename]})"
+        print(f"[{no}] {shown} → {result['grade']}  ({result['grade_memo']})")
         print("    " + result["functions"].replace("\n", "\n    "))
 
     # 6. CSV 저장 (utf-8-sig: 엑셀에서 열어도 한글이 깨지지 않음)
-    with open(OUTPUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
+    with open(output_csv, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"\n완료! 결과가 '{OUTPUT_CSV}'에 저장되었습니다.")
-    print("\n".join(name_notes))
-    print("파일명을 바꾸려면 'python rename_html.py'를 실행하세요. (new_filename이 빈칸인 행은 바꾸지 않습니다)")
+    print(f"\n완료! 결과가 '{output_csv}'에 저장되었습니다.")
+    print(f"filename(원래 파일명): 지금 이름과 다른 파일 {renamed_count}개 / 지금 이름 그대로 {len(html_files) - renamed_count}개")
+    if USE_RENAME:
+        print("\n".join(name_notes))
+        print("파일명을 바꾸려면 'python rename_html.py'를 실행하세요. (new_filename이 빈칸인 행은 바꾸지 않습니다)")
