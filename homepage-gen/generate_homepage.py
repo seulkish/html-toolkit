@@ -44,10 +44,22 @@ from tqdm import tqdm
 OUTPUT_DIR = Path("output")  # 실행 위치 기준. 폴더는 직접 만들어 둘 것.
 LOG_DIR = Path("log")
 DEFAULT_DELAY = 5             # 일괄 모드에서 한 건 끝난 뒤 쉬는 시간(초)
-REASONING_EFFORT = "medium"   # 추론 강도: low / medium / high (높을수록 느리고 비쌈)
+REASONING_EFFORT = "low"      # 추론 강도: low / medium / high (추론 토큰도 출력 요금으로 청구됨)
 MAX_OUTPUT_TOKENS = 100000    # 출력 상한 (실제 사용량을 줄이진 않음, 넘으면 잘림)
-EXPECTED_CHARS = 60000        # 진행 막대의 예상 길이(글자). 넘으면 자동으로 늘어남
+EXPECTED_CHARS = 30000        # 진행 막대의 예상 길이(글자). 넘으면 자동으로 늘어남
 MAX_RETRIES = 5               # 429·5xx·연결 오류 시 SDK 자동 재시도 횟수 (SDK 기본값 2)
+
+# ── 비용 절감 설정 ──
+SERVICE_TIER = "flex"         # "flex" = Batch API 요율(느리지만 저렴). None 이면 일반 요금
+FLEX_FALLBACK = True          # flex를 끝내 못 쓰면 일반 요금으로 진행 (False면 그 건은 실패 처리)
+FLEX_TRIES = 3                # flex 일시 불가 시 flex로 다시 시도할 총 횟수
+FLEX_WAIT = 60                # flex 재시도 사이 대기(초)
+IMAGE_DETAIL = "low"          # 이미지 해상도: low / high / auto (low가 입력 토큰이 적음)
+MAX_HTML_CHARS = 30000        # 프롬프트로 요청하는 HTML 길이 상한(글자)
+# 예상 비용 계산용 단가(USD / 100만 토큰). .env 에 넣으면 로그에 건당 비용이 찍힘
+#   INPUT_PRICE_PER_M=...  OUTPUT_PRICE_PER_M=...   (flex 사용 시 flex 단가 입력)
+COST = {"total": 0.0}
+_flex_ok = True               # 모델이 flex를 지원하지 않으면 실행 중 자동으로 False
 
 # ──────────────────────────────────────────────────────────────
 # 사용자가 작성한 프롬프트 원문. {feature} 자리에 입력값이 들어갑니다.
@@ -66,6 +78,16 @@ USER_PROMPT_TEMPLATE = """캡쳐한 이미지를 참고해서 단일 HTML 홈페
 - 3문장 정도로 정리해서 작성해주고,
 - web browsing 시나리오를 생각해서 작성해주고,
 - 내가 구현하려한 기능 참고로 꼭 넣어줘!
+"""
+
+# 출력 길이를 줄이기 위한 코드 작성 규칙 (기능은 그대로, 코드만 짧게)
+CODE_RULES = f"""
+[코드 작성 규칙] 꼭 지켜줘.
+- HTML 전체는 {MAX_HTML_CHARS:,}자 이내. 기능 범위는 줄이지 말고 코드만 간결하게.
+- 주석, 쓰지 않는 CSS·JS, base64 이미지는 넣지 마.
+- 모의 데이터는 JS 배열/객체에 한 번만 정의하고, 목록·카드·표·상세·모달은 공통 렌더 함수로 그려줘. 같은 마크업을 반복해서 쓰지 마.
+- CSS는 CSS 변수와 공통 클래스로 묶어 짧게.
+- 구분자 밖에 다른 설명은 쓰지 마.
 """
 
 # 결과를 파일로 나눠 저장하기 위한 출력 형식 지시 (프롬프트 내용과 별개)
@@ -144,52 +166,104 @@ def encode_image(path: Path) -> str:
 def build_prompt(feature: str, note: str = "") -> str:
     """참고사항이 있을 때만 '- 참고사항: ...' 줄을 넣음"""
     note_line = f"- 참고사항: {note}\n" if note.strip() else ""
-    return USER_PROMPT_TEMPLATE.format(feature=feature, note_line=note_line) + OUTPUT_FORMAT
+    return USER_PROMPT_TEMPLATE.format(feature=feature, note_line=note_line) + CODE_RULES + OUTPUT_FORMAT
 
 
 def call_gpt(client: OpenAI, images: list[Path], prompt: str, model: str, label: str = "") -> str:
     content = [{"type": "input_text", "text": prompt}]
-    content += [{"type": "input_image", "image_url": encode_image(p), "detail": "high"} for p in images]
-    stream = client.responses.create(
-        model=model,
-        input=[{"role": "user", "content": content}],
-        reasoning={"effort": REASONING_EFFORT},
-        max_output_tokens=MAX_OUTPUT_TOKENS,
-        stream=True,                    # 생성되는 글자를 실시간으로 받음
-    )
+    content += [{"type": "input_image", "image_url": encode_image(p), "detail": IMAGE_DETAIL} for p in images]
 
-    chunks, final = [], None
-    bar = tqdm(total=EXPECTED_CHARS, desc=f"{label} 생각 중", unit="자",
-               position=1, leave=False, dynamic_ncols=True)
-    stop = threading.Event()
+    def create(tier):
+        kw = dict(
+            model=model,
+            input=[{"role": "user", "content": content}],
+            reasoning={"effort": REASONING_EFFORT},
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+            stream=True,                # 생성되는 글자를 실시간으로 받음
+        )
+        if tier:
+            kw["service_tier"] = tier
+        return client.responses.create(**kw)
 
-    def tick():                         # 글자가 안 들어오는 '생각 중'에도 경과 시간 갱신
-        while not stop.wait(1):
-            bar.refresh()
+    def run_stream(tier):
+        """요청 한 번을 끝까지 받아 (본문, 최종응답) 반환. 스트림 도중 오류도 여기서 발생"""
+        stream = create(tier)
+        chunks, final = [], None
+        bar = tqdm(total=EXPECTED_CHARS, desc=f"{label} 생각 중", unit="자",
+                   position=1, leave=False, dynamic_ncols=True)
+        stop = threading.Event()
 
-    threading.Thread(target=tick, daemon=True).start()
-    try:
-        for event in stream:
-            if event.type == "response.output_text.delta":
-                if not chunks:
-                    bar.set_description(f"{label} HTML 작성 중")
-                chunks.append(event.delta)
-                bar.update(len(event.delta))
-                if bar.n > bar.total:   # 예상보다 길면 막대 끝을 늘림
-                    bar.total = int(bar.n * 1.2)
-            elif event.type in ("response.completed", "response.incomplete"):
-                final = event.response
-            elif event.type in ("response.failed", "error"):
-                raise RuntimeError(f"생성 실패 이벤트: {event}")
-    finally:
-        stop.set()
-        bar.close()
+        def tick():                     # 글자가 안 들어오는 '생각 중'에도 경과 시간 갱신
+            while not stop.wait(1):
+                bar.refresh()
+
+        threading.Thread(target=tick, daemon=True).start()
+        try:
+            for event in stream:
+                if event.type == "response.output_text.delta":
+                    if not chunks:
+                        bar.set_description(f"{label} HTML 작성 중")
+                    chunks.append(event.delta)
+                    bar.update(len(event.delta))
+                    if bar.n > bar.total:   # 예상보다 길면 막대 끝을 늘림
+                        bar.total = int(bar.n * 1.2)
+                elif event.type in ("response.completed", "response.incomplete"):
+                    final = event.response
+                elif event.type in ("response.failed", "error"):
+                    raise RuntimeError(f"생성 실패 이벤트: {event}")
+        finally:
+            stop.set()
+            bar.close()
+        return chunks, final
+
+    def flex_unavailable(e: Exception) -> bool:
+        """flex 자원 부족으로 인한 일시적 실패인지 (요청 시작 시 429, 스트림 도중 APIError 모두)"""
+        if is_quota_error(e):
+            return False
+        return isinstance(e, openai.RateLimitError) or "flex" in str(e).lower()
+
+    global _flex_ok
+    chunks = final = None
+    if SERVICE_TIER and _flex_ok:
+        for attempt in range(1, FLEX_TRIES + 1):
+            try:
+                chunks, final = run_stream(SERVICE_TIER)
+                break
+            except openai.BadRequestError as e:   # 모델이 flex 미지원
+                _flex_ok = False
+                log.warning("flex 미지원으로 보여 이후 요청은 일반 요금으로 보냄 | %s", e)
+                break
+            except (openai.APIError, RuntimeError) as e:
+                if not flex_unavailable(e):
+                    raise
+                if attempt < FLEX_TRIES:
+                    log.warning("flex 일시 불가 (%d/%d) → %d초 뒤 flex로 재시도 | %s",
+                                attempt, FLEX_TRIES, FLEX_WAIT, e)
+                    time.sleep(FLEX_WAIT)
+                else:
+                    log.warning("flex %d회 모두 불가 | %s", FLEX_TRIES, e)
+        if final is None and not FLEX_FALLBACK and _flex_ok:
+            raise RuntimeError("flex를 사용할 수 없어 이 건은 건너뜀 (FLEX_FALLBACK=False)")
+
+    if final is None:
+        if SERVICE_TIER:
+            log.warning("일반 요금(standard)으로 생성")
+        chunks, final = run_stream(None)
 
     # 사용량과 잘림 여부를 로그에 기록
     if final is not None:
         u = final.usage
         if u:
-            log.info("토큰 사용량 | 입력=%s | 출력=%s", u.input_tokens, u.output_tokens)
+            cached = getattr(getattr(u, "input_tokens_details", None), "cached_tokens", 0) or 0
+            reasoning = getattr(getattr(u, "output_tokens_details", None), "reasoning_tokens", 0) or 0
+            log.info("토큰 사용량 | 입력=%s(캐시 %s) | 출력=%s(추론 %s, 본문 %s) | 처리등급=%s",
+                     u.input_tokens, cached, u.output_tokens, reasoning,
+                     u.output_tokens - reasoning, getattr(final, "service_tier", "-"))
+            pin, pout = os.getenv("INPUT_PRICE_PER_M"), os.getenv("OUTPUT_PRICE_PER_M")
+            if pin and pout:
+                cost = (u.input_tokens * float(pin) + u.output_tokens * float(pout)) / 1_000_000
+                COST["total"] += cost
+                log.info("예상 비용 | 이번 건 $%.4f | 누적 $%.4f", cost, COST["total"])
         if final.status == "incomplete":
             log.warning("응답이 중간에 끊김: %s", final.incomplete_details)
 
@@ -403,6 +477,8 @@ def main():
         ok = sum(1 for r in results if r[3] == "성공")
         log.info("완료 | 성공 %d / 전체 %d | description 모음=%s | 결과표=%s | 로그=%s",
                 ok, len(results), desc_file, result_csv, log_file)
+        if COST["total"]:
+            log.info("예상 총비용 $%.4f (건당 평균 $%.4f)", COST["total"], COST["total"] / max(ok, 1))
         return
 
     # ── 모드 1: 한 건 처리 ──
