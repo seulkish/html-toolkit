@@ -70,6 +70,23 @@ v6에서 바뀐 점
       ('← 이전' 버튼을 못 찾아, 눌러 보지도 않고 '지금 보이는 달만 있음 → 불일치'로 적던 오탐)
     - 이전·다음 버튼을 하나도 찾지 못한 캘린더는 재지 않은 범위를 '불일치'로 단정하지 않고 '확인 필요'(주의)로 기록
       (CALENDAR_NO_NAV = "불일치"로 바꾸면 예전처럼 '수정'으로 기록)
+
+v7에서 바뀐 점
+    - 캘린더 제목 고르기: 이전·다음 버튼에 가까운 제목부터 캘린더로 인정하고, 이미 다른 제목이 차지한 버튼은 다시 쓰지 않음
+      ('이 달 발행·예약 2026년 12월' 같은 요약 카드 글자가 버튼 번호표를 덮어써, 눌러 보지도 않고 '그 달만 있음 → 불일치'로 적던 오탐)
+    - '클릭해도 반응 없음(연결된 클릭 이벤트 없음)'보다 '이미 선택된 항목(aria-current 등)'을 먼저 판정
+      (지금 보고 있는 화면의 탭·LNB 메뉴는 같은 주소라 눌러도 변화가 없는 것이 정상)
+    - 로그인 상태 표시 판정에서 토스트·알림 영역 글자는 제외
+      ('○○님, 로그인되었습니다.' 토스트가 남아 있는 몇 초 사이에 로그아웃해 '로그아웃 후에도 이름이 남아 있음'으로 적던 오탐)
+
+v8에서 바뀐 점
+    - 인증번호 읽기: '요청하신 인증번호입니다.' 다음 줄에 번호만 따로 크게 적힌 화면도 인식
+      (번호를 못 읽어 123456을 넣고 '인증번호가 일치하지 않습니다'를 인증창 문제로 적던 오탐)
+    - 가입 중 인증에 실패하면 열린 인증창을 닫고, 연속 검사를 '가입 중 인증창을 통과하지 못함'으로 정확히 멈춤
+      (인증창이 '가입' 버튼을 가린 채 클릭 시간 초과 → '검사 중단(Locator.click: Timeout)'으로 이유를 적던 문제)
+    - 체험 계정 안내 영역: 제목 줄만 감싼 작은 묶음에 버튼이 없으면 바깥 묶음까지 넓혀 '정보 입력' 버튼을 찾음
+    - 가려짐 판정: 다시 클릭하기 전에 마우스를 화면 구석으로 옮겨 :hover로만 열린 메뉴는 문제로 보지 않음.
+      포커스가 남아 :focus-within으로 열린 드롭다운이 가리면 그 원인을 메시지에 적음
 """
 
 import calendar
@@ -671,7 +688,13 @@ LOGIN_STATE_JS = """
     const t = norm(el.innerText || el.value);
     if (guestWords.includes(t) && !guest.includes(t)) guest.push(t);
   }
-  const text = norm(document.body ? document.body.innerText : '');
+  // [v7] 토스트·알림 영역 글자는 빼고 봄: '안뇽님, 로그인되었습니다.' 토스트가 몇 초 남아 있는 동안 로그아웃하면
+  //      헤더는 이미 비로그인으로 바뀌었는데 '로그아웃 후에도 로그인 상태 표시(이름)가 남아 있음'으로 잡던 오탐
+  let text = norm(document.body ? document.body.innerText : '');
+  const transient = [...document.querySelectorAll('[role=status], [role=alert], [aria-live], [class*=toast], [id*=toast], [class*=snackbar], [class*=notify]')]
+    .filter(e => !e.querySelector('a, button, input, form'))
+    .map(e => norm(e.innerText)).filter(Boolean).sort((a, b) => b.length - a.length);
+  for (const t of transient) text = text.split(t).join(' ');
   const logout = logoutControls();
   const member = memberWords.filter(w => logoutWords.includes(w)
     ? logout.some(({labels}) => labels.some(label => label.includes(w)))
@@ -777,18 +800,29 @@ CAL_SCAN_JS = r"""
     if ([...el.querySelectorAll('*')].some(c => parse(c.textContent))) continue;
     titles.push([el, mo]);
   }
-  const cals = [], boxes = new Set();
-  for (const [el, mo] of titles) {
-    let box = el, prev = null, next = null, grid = false;
+  // [v7] 제목 후보마다 버튼까지의 거리(depth)를 재고, 버튼에 가까운 제목부터 캘린더로 인정.
+  //      이미 다른 제목이 차지한 이전·다음 버튼을 쓰는 제목은 건너뜀
+  //      ('이 달 발행·예약 2026년 12월' 같은 요약 카드 글자가 진짜 캘린더 제목보다 먼저 버튼을 차지해,
+  //       버튼 번호표가 덮어써지고 '버튼 없음 → 이동 불가'로 재던 오탐)
+  const cand = [];
+  titles.forEach(([el, mo], order) => {
+    let box = el, prev = null, next = null, grid = false, depth = 99;
     for (let k = 0; k < 6 && box.parentElement; k++) {
       box = box.parentElement;
       prev = prev || findBtn(box, el, 'prev');
       next = next || findBtn(box, el, 'next');
       grid = grid || dayGrid(box);
-      if (prev || next) break;
+      if (prev || next) { depth = k; break; }
     }
-    if (!(prev || next || grid) || boxes.has(box)) continue;
+    if (prev || next || grid) cand.push({ el, mo, box, prev, next, depth, order });
+  });
+  cand.sort((a, b) => a.depth - b.depth || a.order - b.order);
+  const cals = [], boxes = new Set(), usedBtn = new Set();
+  for (const { el, mo, box, prev, next } of cand) {
+    if (boxes.has(box) || (prev && usedBtn.has(prev)) || (next && usedBtn.has(next))) continue;
     boxes.add(box);
+    if (prev) usedBtn.add(prev);
+    if (next) usedBtn.add(next);
     const i = cals.length;
     el.setAttribute('data-qa-cal-title', i);
     if (prev) prev.setAttribute('data-qa-cal-prev', i);
@@ -1108,7 +1142,9 @@ DEMO_ZONE_JS = r"""
   for (let k = 0; k < 3 && box && box !== document.body; k++, box = box.parentElement) {
     const zones = [...box.querySelectorAll('div, section, aside, ul, ol, li, table, tr, fieldset, p')]
       .filter(z => !z.contains(f) && !f.contains(z) && vis(z) && (z.innerText || '').length <= 400 && zx.test(z.innerText || ''));
-    const inner = zones.filter(z => !zones.some(o => o !== z && z.contains(o)));   // 가장 작은 묶음부터
+    // [v8] 가장 작은 묶음부터 차례로 봄. 제목 줄('체험 계정으로 둘러보세요')만 감싼 작은 div에는 버튼이 없으므로
+    //      버튼을 찾을 때까지 그 바깥 묶음(안내 영역 전체)으로 넓혀 감
+    const inner = zones.slice().sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
     for (const z of inner) {
       const btn = [...z.querySelectorAll('button, [role=button], input[type=button], a[onclick], [onclick]')]
         .find(b => vis(b) && !b.disabled && txt(b).length <= 20 && fx.test(txt(b)));
@@ -1335,9 +1371,16 @@ def extract_auth_code(texts, strict=False):
     [v2] '인증번호' 같은 말 바로 뒤에 오는 번호를 먼저 찾음.
          strict=True면 그런 번호만 인정(인증창 안의 다른 숫자를 인증번호로 오인하지 않도록).
     """
+    texts = list(texts)
     for t in texts:
         m = AUTH_CODE_NEAR_RE.search(t)
         if m:
+            return m.group(1), True
+    # [v8] '요청하신 인증번호입니다.' 다음 줄에 번호만 크게 적힌 화면: 바로 앞 1~2줄에 '인증번호·코드'가 있고 그 줄이 숫자뿐일 때만 인정
+    for i, t in enumerate(texts):
+        m = re.fullmatch(r"\s*(\d{4,8})\s*", t or "")
+        if m and any(re.search(r"인증\s*(번호|코드)|보안\s*코드|확인\s*코드|otp|verification|code", p, re.I)
+                     for p in texts[max(0, i - 2):i]):
             return m.group(1), True
     if strict:
         return "", False
@@ -1399,8 +1442,14 @@ COVER_AT_JS = r"""
   const cls = (typeof top.className === 'string' && top.className.trim()) ? '.' + top.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
   const bg = st.backgroundColor;
   const clear = parseFloat(st.opacity) < 0.1 || ((bg === 'rgba(0, 0, 0, 0)' || /,\s*0(\.0\d*)?\)$/.test(bg)) && !(top.innerText || '').trim() && !top.querySelector('img, svg, canvas'));
+  // [v8] 가리는 요소가 '포커스가 남아 있는 메뉴'의 일부인지: 클릭한 메뉴 링크에 포커스가 남아 :focus-within으로 드롭다운이 열린 채인 경우
+  const ae = document.activeElement;
+  const menu = top.closest('li, nav, [role=menu], [class*=menu], [class*=dropdown], [class*=gnb]');
+  const focusLi = ae && ae !== document.body && menu && menu.contains(ae) ? (ae.closest('li') || menu) : null;
+  const focusMenu = !!focusLi && focusLi.contains(top) && focusLi.matches(':focus-within');
   return { who: '<' + top.tagName.toLowerCase() + (top.id ? '#' + top.id : '') + cls + '>', pos: st.position, z: st.zIndex,
-           area, fixed: st.position === 'fixed' || st.position === 'sticky', clear, w: innerWidth, h: innerHeight };
+           area, fixed: st.position === 'fixed' || st.position === 'sticky', clear, w: innerWidth, h: innerHeight,
+           focusMenu, focusText: focusMenu ? ((ae.innerText || ae.value || ae.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 20)) : '' };
 }
 """
 
@@ -1774,6 +1823,10 @@ class FileTester:
                     "no": " · 코드로 직접 눌러도 변화 없음(가려짐과 별개로 반응이 없음)", None: ""}[probe]
             if not info:
                 level, msg = "주의", "다른 요소에 가려져 클릭 불가(가리는 요소는 확인하지 못함 — 일시적인 로딩·애니메이션일 수 있음)" + tail
+            elif info.get("focusMenu"):
+                level, msg = "주의", (f"다른 요소에 가려져 클릭 불가: 앞서 누른 메뉴 '{info['focusText']}'에 포커스가 남아"
+                                      f" 드롭다운 {info['who']}이(가) 열린 채로 덮고 있음(마우스를 치워도 닫히지 않음 — CSS :focus-within)"
+                                      f" — 화면 이동 뒤 메뉴 링크의 포커스를 풀거나(blur) 드롭다운을 닫도록 수정 필요{tail}")
             else:
                 if info["area"] >= 50:
                     kind = (f"화면의 {info['area']}%를 덮는 {info['who']}(position:{info['pos']}, z-index:{info['z']})가 위에 있음"
@@ -1817,6 +1870,11 @@ class FileTester:
             # (고정 헤더·잠깐 떴다 사라지는 안내창·로딩 화면 때문에 사람은 되는데 자동 클릭만 막히는 경우)
             if "intercepts pointer events" not in str(e):
                 raise
+            # [v8] 앞 클릭의 마우스가 메뉴 위에 그대로 있어 :hover 드롭다운이 열린 경우를 걸러 냄(사람은 마우스를 옮기면 닫힘)
+            try:
+                self.page.mouse.move(VIEWPORT_SIZE[0] - 2, VIEWPORT_SIZE[1] - 2)
+            except PWError:
+                pass
             self.close_popups()
             info = self._wait_uncovered(selector)
             if info:   # 끝까지 가려져 있음 → 가리는 요소 정보를 붙여 호출한 쪽에 전달
@@ -1863,15 +1921,17 @@ class FileTester:
         href = (href or "").strip()
         if not changed and self.last_had_error:
             pass   # 오류가 이미 원인으로 기록됨('반응 없음' 중복 방지)
+        elif not changed and selected:
+            # [v7] '클릭 이벤트 없음'보다 먼저 봄: 지금 보고 있는 화면을 가리키는 탭·메뉴(aria-current="page")는
+            #      hashchange로 동작하는 링크라 클릭 리스너가 없고, 같은 주소라 눌러도 변화가 없는 것이 정상
+            self.add("수동", where, "이미 선택된 항목(현재 화면 탭·메뉴)이라 클릭해도 변화 없음(정상일 가능성 높음)",
+                     f"{step} → 다른 항목으로 바꾼 뒤 이 항목을 다시 눌러 정상 전환되는지 확인")
         elif not changed and handler is False:
             self.add("경고", where, "클릭해도 반응 없음(연결된 클릭 이벤트가 전혀 없음 — 미구현 메뉴/버튼)",
                      f"{step} → 반응이 없으면 onclick·링크 연결 누락")
         elif not changed and href in DEAD_HREFS and href:
             self.add("주의", where, f"href='{href}' 링크 클릭 시 반응 없음",
                      f"{step} → 의도된 빈 링크인지 확인(아니면 실제 주소·동작 연결)")
-        elif not changed and selected:
-            self.add("수동", where, "이미 선택된 항목이라 클릭해도 변화 없음(정상일 가능성 높음)",
-                     f"{step} → 다른 항목으로 바꾼 뒤 이 항목을 다시 눌러 정상 전환되는지 확인")
         elif not changed and REPORT_NO_RESPONSE:
             detail = (f"{step} → 1~2초 기다려 화면 변화·알림·이동이 있는지 확인"
                       f" | 판정 근거: {reaction_detail(url_changed, before_state != after_state, visual_changed, bool(rest), animated)}"
@@ -2115,7 +2175,15 @@ class FileTester:
                 self.wait_settled()
             info["precheck"] = pres
             if where and AUTH_TEST:
-                self._run_auth(idx, where, flow, allow_send=True)   # 가입 중 인증창이 실제로 되는지
+                # [v8] 결과를 남겨 둠: 가입 중 인증을 통과하지 못했으면 연속 검사가 그 이유로 멈추도록
+                self.last_auth = self._run_auth(idx, where, flow, allow_send=True)   # 가입 중 인증창이 실제로 되는지
+                if self.last_auth not in (None, "ok") and self._auth_info():
+                    # [v8] 인증에 실패한 창이 열린 채로 남으면 그 아래 '가입' 버튼 클릭이 가려져 시간 초과로 검사 전체가 중단됨
+                    try:
+                        self.page.keyboard.press("Escape")
+                        self.page.wait_for_timeout(CLICK_WAIT_MS)
+                    except PWError:
+                        pass
         had_code = bool(self._auth_info()) if (post_auth and where and AUTH_TEST) else False
         # 번호표(data-qa-submit) 붙이기가 화면 지문을 바꾸므로, 비교 기준은 번호표를 붙인 뒤에 잡음
         label = self.page.evaluate(SUBMIT_TARGET_JS, [idx, "submit", PRECHECK_RE])
