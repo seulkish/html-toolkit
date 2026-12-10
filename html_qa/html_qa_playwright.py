@@ -87,6 +87,15 @@ v8에서 바뀐 점
     - 체험 계정 안내 영역: 제목 줄만 감싼 작은 묶음에 버튼이 없으면 바깥 묶음까지 넓혀 '정보 입력' 버튼을 찾음
     - 가려짐 판정: 다시 클릭하기 전에 마우스를 화면 구석으로 옮겨 :hover로만 열린 메뉴는 문제로 보지 않음.
       포커스가 남아 :focus-within으로 열린 드롭다운이 가리면 그 원인을 메시지에 적음
+
+v9에서 바뀐 점
+    - 로그아웃 후 '로그인 상태 표시가 남아 있음' 판정: 로그아웃 뒤 홈 등 다른 화면으로 옮겨졌으면
+      로그인 화면으로 돌아가 같은 화면끼리 다시 비교('비로그인 버튼이 돌아오지 않음' 판정과 같은 방식)
+      (로그아웃 뒤 홈으로 가는 화면에서, 홈 본문에 원래 있던 '마이페이지' 글자를 '로그인 표시가 남음'으로 적던 오탐)
+    - '마이페이지'·'내 정보'·'환영'처럼 본문 안내 문장에도 자주 쓰이는 낱말(MEMBER_WEAK_WORDS)은 화면 어디에 있든 인정하지 않고
+      ① 짧은 버튼·링크 글자('마이페이지', 'MY PAGE >')  ② 헤더·메뉴 영역(header·nav·role=banner·navigation·gnb) 안에 있을 때만
+      로그인 표시로 인정(MEMBER_WORD_STRICT). 이름·이메일·로그아웃 버튼 판정은 그대로
+      ('구매한 서식을 마이페이지에서 관리하세요' 같은 안내 문장, '마이페이지 둘러보기' 같은 홍보 버튼을 로그인 표시로 보던 문제)
 """
 
 import calendar
@@ -168,6 +177,14 @@ GUEST_WORDS = ("로그인", "회원가입", "가입하기", "login", "log in", "
 # 로그인 후 나타나야 하는 표시(화면 글자에 포함되면 인정). 비로그인 때부터 있던 글자는 제외하고 비교
 MEMBER_WORDS = ("로그아웃", "logout", "log out", "sign out", "마이페이지", "my page", "mypage", "내 정보", "내정보",
                 "환영", TEST_ACCOUNT["name"].lower(), TEST_ACCOUNT["email"].lower())
+# ── v9 추가 설정 ──
+# MEMBER_WORDS 중 본문 안내 문장('구매한 서식을 마이페이지에서 관리하세요')·홍보 버튼('마이페이지 둘러보기')에도 자주 쓰이는 낱말.
+# 화면 어디에 있든 인정하지 않고 ① 짧은 버튼·링크 글자 ② 헤더·메뉴 영역 안에 있을 때만 로그인 표시로 봄
+MEMBER_WEAK_WORDS = ("마이페이지", "my page", "mypage", "내 정보", "내정보", "환영")
+MEMBER_WORD_STRICT = True    # False면 예전처럼 화면 글자 어디에 있든 로그인 표시로 인정
+MEMBER_CONTROL_EXTRA = 3     # 버튼·링크 글자에서 낱말·기호를 뺀 나머지가 이 글자 수 이하일 때만 인정('마이페이지 >' O, '마이페이지 둘러보기' X)
+# 헤더·메뉴 영역으로 볼 요소. 이 안의 '마이페이지'·'환영합니다'는 길이와 상관없이 로그인 표시로 인정
+MEMBER_ZONE_SELECTOR = "header, nav, [role=banner], [role=navigation], [class*=gnb], [id*=gnb]"
 # 파일별로 '비로그인 전용'·'회원 전용' 요소를 CSS 선택자로 지정(선택). 예:
 # LOGIN_STATE_SELECTORS = {"1.html": {"guest": [".guest-banner", "#guestCart"], "member": ["#myMenu"],
 #                                     "guest_actions": ["#addCartBtn"]}}   # 비회원 기록을 만드는 버튼(선택)
@@ -665,8 +682,9 @@ LOGOUT_CONTROL_JS = """
 """
 
 # 로그인 상태 스냅샷: 비로그인용 버튼, 로그인 표시, 입력칸에 남은 값, 지정 선택자
+# [v9] weak: {words, extra, zone} — 본문 문장에도 자주 쓰이는 낱말은 짧은 버튼·링크 글자 또는 헤더·메뉴 영역에 있을 때만 인정
 LOGIN_STATE_JS = """
-([guestWords, memberWords, guestSel, memberSel, loginName, typedVals]) => {
+([guestWords, memberWords, guestSel, memberSel, loginName, typedVals, weak]) => {
 """ + LOGIN_FORM_HELPER_JS + """
   const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
@@ -691,14 +709,27 @@ LOGIN_STATE_JS = """
   // [v7] 토스트·알림 영역 글자는 빼고 봄: '안뇽님, 로그인되었습니다.' 토스트가 몇 초 남아 있는 동안 로그아웃하면
   //      헤더는 이미 비로그인으로 바뀌었는데 '로그아웃 후에도 로그인 상태 표시(이름)가 남아 있음'으로 잡던 오탐
   let text = norm(document.body ? document.body.innerText : '');
-  const transient = [...document.querySelectorAll('[role=status], [role=alert], [aria-live], [class*=toast], [id*=toast], [class*=snackbar], [class*=notify]')]
-    .filter(e => !e.querySelector('a, button, input, form'))
-    .map(e => norm(e.innerText)).filter(Boolean).sort((a, b) => b.length - a.length);
+  const transientEls = [...document.querySelectorAll('[role=status], [role=alert], [aria-live], [class*=toast], [id*=toast], [class*=snackbar], [class*=notify]')]
+    .filter(e => !e.querySelector('a, button, input, form'));
+  const transient = transientEls.map(e => norm(e.innerText)).filter(Boolean).sort((a, b) => b.length - a.length);
   for (const t of transient) text = text.split(t).join(' ');
   const logout = logoutControls();
+  // [v9] 본문 문장·홍보 버튼에도 쓰이는 낱말('마이페이지' 등): ① 낱말·기호를 뺀 나머지가 짧은 버튼·링크 글자
+  //      ② 헤더·메뉴 영역 안의 글자에 있을 때만 인정
+  const weakWords = (weak && weak.words) || [];
+  const strip = (t, w) => t.split(w).join('').replace(/[\\s>›»·|/:\\-_()\\[\\]<‹«]+/g, '');
+  const controlTexts = [...document.querySelectorAll('a, button, [role=button], [role=menuitem], [role=tab], input[type=button], input[type=submit], [onclick]')]
+    .filter(el => vis(el) && !el.closest('form') && !transientEls.some(t => t.contains(el)))
+    .flatMap(el => [el.innerText || el.value, el.getAttribute('aria-label')].filter(Boolean).map(norm));
+  let zoneText = '';
+  if (weak && weak.zone) {
+    try { zoneText = [...document.querySelectorAll(weak.zone)].filter(vis).map(z => norm(z.innerText)).join(' \\n '); } catch (e) {}
+    for (const t of transient) zoneText = zoneText.split(t).join(' ');
+  }
+  const weakHit = (w) => controlTexts.some(t => t.includes(w) && strip(t, w).length <= weak.extra) || zoneText.includes(w);
   const member = memberWords.filter(w => logoutWords.includes(w)
     ? logout.some(({labels}) => labels.some(label => label.includes(w)))
-    : text.includes(w));
+    : (weakWords.includes(w) ? weakHit(w) : text.includes(w)));
   const pw = [...document.querySelectorAll('input[type=password]')].filter(i => i.value);
   // 로그인·가입 폼(비밀번호 칸이 있는 폼) 안의 입력칸만 봄. 검색창 등에 남은 값은 제외
   const typed = [...document.querySelectorAll('form')].filter(f => f.querySelector('input[type=password]'))
@@ -761,7 +792,7 @@ CAL_SCAN_JS = r"""
   // 글자에 prev·이전만 있으면 'prev', next·다음만 있으면 'next'. 'preview'(미리보기)는 prev로 보지 않음
   const dirOf = (s) => { const p = /prev(?!iew)|이전/.test(s), n = /next|다음/.test(s); return p === n ? '' : (p ? 'prev' : 'next'); };
   // [v6] 글자 앞뒤의 화살표·공백을 떼어 냄: '← 이전' → '이전', '다음 →' → '다음'
-  const bare = (t) => t.replace(/^[\s<>‹›«»◀◁▶▷◄►❮❯〈〉←→⬅➡\uFE0F]+|[\s<>‹›«»◀◁▶▷◄►❮❯〈〉←→⬅➡\uFE0F]+$/g, '');
+  const bare = (t) => t.replace(/^[\s<>‹›«»◀◁▶▷◄►❮❯〈〉←→⬅➡️]+|[\s<>‹›«»◀◁▶▷◄►❮❯〈〉←→⬅➡️]+$/g, '');
   // 화살표만 있는 글자('‹', '◀', '>>')의 방향
   const symDir = (t) => { if (!t || bare(t) !== '') return ''; const l = /[<‹«◀◁◄❮〈←⬅]/.test(t), r = /[>›»▶▷►❯〉→➡]/.test(t); return l === r ? '' : (l ? 'prev' : 'next'); };
   const isDir = (el, dir) => {
@@ -2804,10 +2835,14 @@ class FileTester:
 
     def _login_state(self, login_name):
         conf = LOGIN_STATE_SELECTORS.get(self.file.name, {})
+        # [v9] 본문 문장에도 쓰이는 낱말의 판정 기준(MEMBER_WORD_STRICT=False면 넘기지 않아 예전처럼 화면 글자 전체에서 찾음)
+        weak = ({"words": [w.lower() for w in MEMBER_WEAK_WORDS], "extra": MEMBER_CONTROL_EXTRA, "zone": MEMBER_ZONE_SELECTOR}
+                if MEMBER_WORD_STRICT else None)
         try:
             return self.page.evaluate(LOGIN_STATE_JS, [list(GUEST_WORDS), list(MEMBER_WORDS),
                                                        conf.get("guest", []), conf.get("member", []), login_name,
-                                                       [TEST_ACCOUNT["id"], TEST_ACCOUNT["email"], TEST_ACCOUNT["name"], "테스트"]])
+                                                       [TEST_ACCOUNT["id"], TEST_ACCOUNT["email"], TEST_ACCOUNT["name"], "테스트"],
+                                                       weak])
         except PWError:
             return None
 
@@ -2942,18 +2977,21 @@ class FileTester:
             if out is None:
                 return
             left = [w for w in out["member"] if w not in before["member"]]
-            if left:
-                self.add("경고", where, "로그아웃 후에도 로그인 상태 표시가 남아 있음: " + ", ".join(f"'{w}'" for w in left),
-                         ostep + " → 로그인 상태 표시가 모두 사라지는지 확인")
             missing = [g for g in before["guest"] if g not in out["guest"]]
-            if missing:   # [v2] 로그아웃 뒤 홈 등 다른 화면으로 옮겨졌을 수 있음 → 로그인 화면으로 돌아가 같은 화면끼리 다시 비교
+            again = None
+            if left or missing:   # [v2·v9] 로그아웃 뒤 홈 등 다른 화면으로 옮겨졌을 수 있음 → 로그인 화면으로 돌아가 같은 화면끼리 다시 비교
                 try:
                     self._back_to(l["url"])
                     again = self._login_state(l["name"])
-                    if again:
-                        missing = [g for g in missing if g not in again["guest"]]
                 except PWError:
-                    pass
+                    again = None
+            if again:
+                # [v9] 로그인 화면에서도 남아 있는 표시만 '남음'으로 봄(옮겨 간 화면 본문에 원래 있던 '마이페이지' 같은 글자는 제외)
+                left = [w for w in left if w in again["member"]]
+                missing = [g for g in missing if g not in again["guest"]]
+            if left:
+                self.add("경고", where, "로그아웃 후에도 로그인 상태 표시가 남아 있음: " + ", ".join(f"'{w}'" for w in left),
+                         ostep + " → 로그인 상태 표시가 모두 사라지는지 확인")
             if missing:
                 self.add("경고", where, "로그아웃 후 비로그인용 버튼이 다시 나타나지 않음: " + ", ".join(f"'{g}'" for g in missing),
                          ostep + " → 처음 화면처럼 로그인·회원가입 버튼이 돌아오는지 확인")
@@ -3577,7 +3615,7 @@ class FileTester:
         if self.closed_popups:
             names = ", ".join(f"'{n}'" for n in sorted(self.closed_popups)[:MAX_SAMPLES])
             self.add("수동", "자동 팝업", f"화면을 열 때 뜬 팝업 {names}을(를) 닫고 검사함",
-                     f"{self.file.name} 열기 → 팝업이 뜨는지, 닫기·오늘 하루 보지 않기가 동작하는지 직접 확인")        
+                     f"{self.file.name} 열기 → 팝업이 뜨는지, 닫기·오늘 하루 보지 않기가 동작하는지 직접 확인")
         if self.chain_passed:
             extra = (" 및 로그인·로그아웃 화면 전환(일반 버튼 이름 기준) 검사 완료" if self.login_state_checked else "")
             self.add("수동", "로그인", f"자동 '회원가입 → 같은 계정 로그인' 검사는 통과(테스트 값 기준){extra}",
