@@ -1,0 +1,19 @@
+# 설치: pip install -r requirements.txt
+# 설치 후 브라우저도 한 번 받아야 함: python -m playwright install chromium
+#
+# 쓰는 곳
+#   generate_homepage_auto.py : openai, openpyxl, python-dotenv, playwright, tqdm
+#   html_qa_playwright.py     : playwright, tqdm
+#   html_grader_functions.py  : beautifulsoup4
+
+# 공통 (브라우저 자동화·진행률)
+playwright>=1.63,<2
+tqdm>=4.66,<5
+
+# 홈페이지 생성 (generate_homepage_auto.py)
+openai
+openpyxl
+python-dotenv
+
+# 난이도 평가 (html_grader_functions.py)
+beautifulsoup4
