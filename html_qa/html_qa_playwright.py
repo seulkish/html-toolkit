@@ -96,6 +96,12 @@ v9에서 바뀐 점
       ① 짧은 버튼·링크 글자('마이페이지', 'MY PAGE >')  ② 헤더·메뉴 영역(header·nav·role=banner·navigation·gnb) 안에 있을 때만
       로그인 표시로 인정(MEMBER_WORD_STRICT). 이름·이메일·로그아웃 버튼 판정은 그대로
       ('구매한 서식을 마이페이지에서 관리하세요' 같은 안내 문장, '마이페이지 둘러보기' 같은 홍보 버튼을 로그인 표시로 보던 문제)
+
+v10에서 바뀐 점
+    - 링크 주소 수집(화면 탐색·회원 전용 화면 탐색): e.href 대신 href 속성을 new URL()로 직접 절대 주소로 바꿈(LINK_HREFS_JS)
+      (SVG 아이콘·차트 안의 <a href>는 e.href가 문자열이 아니어서 absu.startswith()에서 AttributeError가 나고,
+       그 파일의 클릭·폼·캘린더 검사를 모두 건너뛴 채 '검수 중단'으로 끝나던 문제. 잘못된 주소는 빈 문자열로 건너뜀)
+    - 원본(html_qa_playwright.py)과 _edit 버전을 이 파일 하나로 합침
 """
 
 import calendar
@@ -929,6 +935,18 @@ VISIBLE_FORMS_JS = """
 """
 
 TEXT_LINES_JS = "() => document.body ? document.body.innerText.split('\\n').map(s => s.trim()).filter(Boolean).slice(0, 3000) : []"
+
+# [v10] 링크 주소 목록 [원래 href 글자, 절대 주소]. e.href 대신 href 속성을 직접 절대 주소로 바꿈
+#       (SVG 안의 <a href>는 e.href가 문자열이 아닌 SVGAnimatedString이라, Python에서 absu.startswith()가
+#        AttributeError로 터져 그 파일 검수 전체가 '검수 중단'으로 끝나던 문제. 잘못된 주소는 빈 문자열로 건너뜀)
+LINK_HREFS_JS = """
+els => els.map(e => {
+  const raw = e.getAttribute('href') || '';
+  let absolute = '';
+  try { absolute = new URL(raw, document.baseURI).href; } catch (err) {}
+  return [raw, absolute];
+})
+"""
 
 # 자동 검사가 다루지 못하는 요소가 페이지에 있는지
 PAGE_FEATURES_JS = """
@@ -1766,7 +1784,7 @@ class FileTester:
                 self.hidden_pending[url] = {tuple(x) for x in self.page.evaluate(HIDDEN_CLICKABLES_JS, CLICKABLE_SELECTOR)}
             except PWError:
                 pass
-            hrefs = self.page.eval_on_selector_all("a[href]", "els => els.map(e => [e.getAttribute('href'), e.href])")
+            hrefs = self.page.eval_on_selector_all("a[href]", LINK_HREFS_JS)
             for raw, absu in hrefs:
                 if not raw or raw.startswith(("javascript:", "mailto:", "tel:", "http")):
                     continue
@@ -3278,7 +3296,7 @@ class FileTester:
                     names.add(f["name"])
                     found.append((shown, f["name"]))
                 try:
-                    hrefs = self.page.eval_on_selector_all("a[href]", "els => els.map(e => [e.getAttribute('href'), e.href])")
+                    hrefs = self.page.eval_on_selector_all("a[href]", LINK_HREFS_JS)
                 except PWError:
                     hrefs = []
                 for raw, absu in hrefs:   # 로그인해야 보이는 새 화면
