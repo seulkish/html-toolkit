@@ -27,6 +27,16 @@ generate_homepage.py(캡처 이미지 방식)와 generate_homepage_url.py(URL �
     food, library, stats, community, company, admin, transport, sports, news)를 적으면 그 유형으로 만듭니다.
     비우면 화면 구성안 단계에서 모델이 캡처에 맞는 유형을 고릅니다.
 
+[생성 규칙 추가: 데이터, 회원, 결제, 미리보기]
+  데이터 100개 이상(분류 6개 이상, 분류마다 같은 개수), 화면 10개 이상(login, signup, mypage, checkout 포함), 메뉴 4단계.
+  로그인 4가지(아이디, 휴대폰 인증, 간편 로그인 data-sns, 빠른 로그인 입력), 회원가입(중복 확인, 인증번호), 비밀번호 보기(button.pw-toggle),
+  이름(a.user-chip)을 누르면 마이페이지, 결제 수단 6개(name="pay" 라디오, .opts 글자 버튼).
+  claude.ai 미리보기(iframe srcdoc, sandbox)에서 나던 history.replaceState SecurityError 를 막는 라우터 규칙과,
+  푸터를 화면 아래 48px 고정 바로 바꾼 기본 스타일시트(본문 아래 여백, 알림 띠는 오른쪽 위)를 넣었습니다.
+  달력은 이동 범위 제한 없음(이전 달, 다음 달 버튼을 막지 않음), 휴대전화 칸은 숫자만 넣어도 010-0000-0000(fmtPhone),
+  화살표 문자 대신 CSS 꺾쇠(.chev), 할 일 링크는 한 줄에 하나씩.
+  review() 가 위 규칙을 점검하고(review_member), smoke() 가 srcdoc 안에서 다시 열어 봅니다(smoke_srcdoc). 걸리면 수리 단계가 고칩니다.
+
 [화면 구성안]
   HTML 을 만들기 전에 화면 목록, 메뉴 트리, 기능 버튼 글자를 짧게 먼저 받습니다 (자료 폴더 번호_plan.txt).
   코드가 채점기 기준(화면 8개, 메뉴 4단계, 기능 분류)으로 확인하고, 부족한 점을 본 요청에 덧붙입니다. --no-plan 으로 끔.
@@ -95,7 +105,7 @@ INPUT_COLUMNS = []            # 입력 파일에서 읽은 열 이름 (시작할
 DEFAULT_DELAY = 5             # 일괄 모드에서 한 건 끝난 뒤 쉬는 시간(초)
 REASONING_EFFORT = "medium"   # 추론 강도 (low 는 추론이 거의 없어 품질이 떨어졌음): low / medium / high (추론 토큰도 출력 요금으로 청구됨)
 MAX_OUTPUT_TOKENS = 60000     # 요청당 출력+추론 토큰 상한
-MAX_HTML_CHARS = 75000        # 프롬프트로 요청하는 HTML 길이 상한(글자)
+MAX_HTML_CHARS = 90000        # 프롬프트로 요청하는 HTML 길이 상한(글자). 회원, 결제 6종, 데이터 100개 규칙 때문에 75000 에서 올림
 MAX_RETRIES = 0               # 중복 생성 방지. Flex 429 는 아래 로직에서만 재시도
 
 # ── 비용 설정 ──
@@ -118,7 +128,8 @@ KEEP_MODEL_CSS = False        # True 면 모델이 기본 클래스를 재정의
 PLAN = True                   # HTML 을 만들기 전에 화면 구성안을 먼저 받음 (--no-plan 으로 끔)
 PLAN_MAX_TOKENS = 8000        # 구성안 응답의 출력+추론 상한
 # 수리 대상으로 보는 점검 항목(앞 글자). depth, 기능 수 같은 구조 부족은 부분 수리로 못 고치므로 표시만 함
-FIXABLE = ("JS 오류", "첫 화면", "빈 화면", "레이아웃", "남은 특수문자", "이스케이프", "금지 문구", "alert", "등급")
+FIXABLE = ("JS 오류", "첫 화면", "빈 화면", "레이아웃", "남은 특수문자", "이스케이프", "금지 문구", "alert", "등급",
+           "미리보기", "회원", "결제 수단", "날짜 입력칸", "모달 배경", "푸터")
 PAGE_TIMEOUT_MS = 30000
 JPEG_QUALITY = 80
 MAX_REFERENCE_CHARS = 2500    # 모델에 보내는 페이지 글자 상한
@@ -134,6 +145,9 @@ _flex_unsupported_models = set()
 MIN_FEATURES = 10             # 기능 수 하한
 MIN_NAV_DEPTH = 4             # <nav> 안 <ul> 중첩 단계 하한 (html_grader_functions.py 의 Depth 계산과 같은 기준)
 MIN_FLOWS = 4                 # 구성안에서 요구하는 세부 흐름 수 (채점기 점수에는 안 들어가고, 기능 깊이를 위한 것)
+MIN_ITEMS = 100               # 대표 업무 목록 데이터 수 하한 (구성안 점검과 생성 규칙에 쓰임)
+MIN_CATEGORIES = 6            # 데이터 분류 수 하한 (분류마다 같은 개수)
+MIN_PAY_METHODS = 6           # 결제 수단 수 하한 (HTML 의 name="pay" 라디오 수로 점검)
 MIN_PAGES = 8                 # data-page 화면 수 하한 (html_grader_functions.py 의 페이지 수 계산과 같은 기준)
 # 화면에 보이면 안 되는 문구. 걸리면 결과표 '점검' 칸에 적음 (자동 수정은 하지 않음)
 BANNED_WORDS = ["모의", "체험", "데모", "임의", "샘플", "더미", "가상의", "mock", "demo", "dummy", "sample", "lorem"]
@@ -186,6 +200,25 @@ RULES = """너는 실제 서비스 중인 사이트처럼 보이는 단일 HTML 
   실패(빈 값, 틀린 번호, 시간 초과, 잔액 부족 등)하면 입력칸 아래나 알림 띠에 이유가 보여야 해. 결과는 localStorage 에 남겨 내역에서 다시 보이게.
 - 검색 입력칸은 type="search", 파일 첨부는 <input type="file">, 다운로드 링크는 download 속성, 정렬과 필터는 <select> 를 써.
 - 회원가입한 계정으로 바로 로그인되고, 로그인하면 상단에 이름과 로그아웃 버튼이 보이게 해. 상태는 localStorage 에 저장.
+- 회원 기능은 아래를 모두 갖춰 (각각 HTML 에 직접 쓴 <form> 과 <button> 으로):
+  로그인 화면(data-page="login" 또는 account): 아이디(이메일)와 비밀번호 로그인 폼, 휴대폰 번호와 인증번호로 하는 로그인 탭,
+    간편 로그인 버튼 4개(data-sns="kakao|naver|google|apple", 누르면 필수 동의 체크가 있는 확인 창, 동의 안 하면 입력칸 아래 이유),
+    "빠른 로그인" 묶음(가입해 둔 계정 아이디와 비밀번호를 한 줄로 적고 옆에 "입력" 버튼, 누르면 로그인 폼 칸이 채워짐).
+  회원가입 화면(data-page="signup"): 아이디 "중복 확인" 버튼, 휴대폰 "인증번호 받기" 버튼(누르면 6자리 번호를 화면 알림 띠에
+    "인증번호 123456 을(를) 발송했습니다" 형식으로 보여줌)과 인증번호 입력칸 옆 "확인" 버튼, 비밀번호와 비밀번호 확인, 약관 동의.
+    실패(중복, 번호 불일치, 비밀번호 불일치, 동의 안 함)는 입력칸 아래 .err 에.
+  비밀번호 칸은 모두 .pw 로 감싸고, 옆에 button.pw-toggle(type="button", aria-label="비밀번호 보기")을 둬. 누르면 type 을 text 와 password 로 바꾸고
+    글자를 "보기" 와 "숨기기" 로 바꿔.
+  로그인 뒤 상단의 사용자 이름(a.user-chip href="#/mypage")을 누르면 마이페이지(data-page="mypage")로. 마이페이지에는 탭 6개 이상
+    (내역, 진행 상태, 관심 목록, 포인트나 쿠폰, 회원 정보 수정, 알림 설정 등 이 사이트에 맞게)과 로그아웃 버튼.
+  비회원 때 담은 관심 목록이나 최근 본 항목은 로그인하면 지워. 로그인 폼 입력칸은 로그인과 로그아웃 뒤에 비워.
+- 결제나 신청 확정 화면에는 결제 수단 6개를 라디오로 HTML 에 직접 써(name="pay", 보기: 신용카드, 간편결제, 계좌이체, 무통장입금, 휴대폰 결제, 상품권).
+  라디오는 .opts > label 안에 넣어 글자 버튼처럼 보이게. 신용카드와 휴대폰 결제는 인증번호 확인 창(인증번호를 창 안에 "인증번호 123456" 으로 표시)을 거쳐 완료.
+  무통장입금은 입금 계좌와 기한을 완료 화면에 보여줘. 완료 화면의 번호로 내역에서 다시 찾을 수 있게.
+- 휴대전화 칸은 모두 type="tel" inputmode="numeric" maxlength="13" 으로 만들고, 숫자만 입력해도 010-0000-0000 형식이 되게 해.
+  document 에 input 리스너 하나(캡처 단계)를 두고 type="tel" 칸이면 fmtPhone(값)으로 바꿔 넣어.
+  fmtPhone: 숫자만 남겨 11자리까지, 3자리 이하 그대로, 7자리 이하 000-0000, 10자리 이하 000-000-0000, 11자리 000-0000-0000.
+  검증 정규식은 하이픈이 있어도 없어도 통과하게(/^01[016789]-?\\d{3,4}-?\\d{4}$/).
 - 입력 화면은 빈 값과 형식 오류를 검사하고, 안내 문구를 입력칸 아래에 보여줘.
 - 다운로드는 Blob 으로 실제 파일(CSV 또는 TXT)이 내려받아지게.
 - alert, confirm, prompt 는 쓰지 말고 화면 안의 알림 띠와 확인 창으로 처리해.
@@ -196,12 +229,17 @@ RULES = """너는 실제 서비스 중인 사이트처럼 보이는 단일 HTML 
 [3. 실제처럼 보이게]
 - 화면에 보이는 글자 어디에도 모의, 체험, 데모, 임의, 샘플, 더미, 가상, 예시, 테스트 같은 말을 쓰지 마.
   변수 이름과 id, class 에도 mock, demo, dummy, sample 을 쓰지 마.
-- 데이터는 실제 운영 중인 사이트처럼 구체적으로: 항목 24개 이상, 자연스러운 이름과 금액, 접수번호 형식, 담당 부서, 처리 기한.
+- 데이터는 실제 운영 중인 사이트처럼 구체적으로: 대표 업무 목록 항목 100개 이상, 분류 6개 이상, 분류마다 같은 개수(짝수, 보기: 6분류 x 18개).
+  자연스러운 이름과 금액, 접수번호 형식, 담당 부서, 처리 기한.
+  100개를 한 줄씩 다 쓰면 길이 상한을 넘으니, 분류별 이름 배열과 속성 배열을 JS 로 조합해 만들어도 돼. 다만 이름은 서로 겹치지 않게.
   설명 문장을 한 틀에 제목만 바꿔 끼우지 마. 항목마다 내용이 다른 문장을 따로 써 (최소 앞 8개).
   금액이 없는 서비스에 "0원", "이용료 0원"을 굳이 적지 마.
-- 홈에는 목록을 6~8개만 보여주고 "전체 보기"로 넘겨. 목록 화면은 10개씩 .pager 로 나눠. 한 화면이 끝없이 길어지지 않게.
+- 홈에는 목록을 8개만 보여주고 "전체 보기"로 넘겨. 목록 화면은 12개씩 .pager 로 나눠(카드는 .g3 또는 .g4 로 빈칸 없이). 분류 탭에는 분류별 개수를 표시해.
 - 여러 정보를 빗금으로 길게 잇지 마("A / B / C / D"). 둘까지만 잇고, 그 이상은 .meta 안에 span 으로 나눠.
-- 날짜는 {today} 를 오늘로 보고 그 앞뒤로 배치해. 달력이나 날짜 선택이 있으면 2026년 10월부터 2027년 6월까지 이동할 수 있게 해.
+- 날짜는 {today} 를 오늘로 보고 그 앞뒤로 배치해. 달력은 이동 범위에 제한을 두지 마(이전, 다음을 계속 눌러 몇 년 앞뒤로도 갈 수 있게).
+  날짜 선택은 input type="date" 대신 JS 로 그린 달력으로: 제목 "2026년 10월" 형식, 양옆에 "이전 달", "다음 달" 버튼
+  (aria-label 에 "이전 달", "다음 달", 버튼 안에는 화살표 문자 대신 CSS 꺾쇠 .chev). 이전, 다음 버튼을 disabled 로 막지 마.
+  지난 날짜나 휴관일처럼 실제로 고를 수 없는 날만 칸 단위로 흐리게 하고 이유를 보여줘.
 - 서비스 이름은 원본과 조금 다르게 새로 지어. 원본의 기관명, 로고 이미지, 상표, 실제 전화번호와 주소, 실존 인물 이름은 쓰지 마. 로고는 글자로 만들어.
 - 공지, 자주 묻는 질문, 이용 안내, 하단 정보(약관, 개인정보처리방침, 고객센터 운영 시간)까지 채워.
 - 화면 문구는 실제 사이트 담당자가 쓴 것처럼 짧게. 아래 같은 불필요한 문구를 넣지 마.
@@ -214,7 +252,9 @@ RULES = """너는 실제 서비스 중인 사이트처럼 보이는 단일 HTML 
 [4. 쓰면 안 되는 문자]
 - 가운뎃점(· ㆍ •)을 쓰지 마. 나열은 쉼표나 빗금, 또는 "및"으로.
 - 화살표 문자(→ ← ↑ ↓ › ‹ » « ▶ ◀ ▲ ▼)를 쓰지 마. 글자("다음", "이전", "자세히 보기")로 쓰거나,
-  꺾쇠가 필요하면 CSS border 를 회전시켜 그려. CSS content 속성에도 이런 문자를 넣지 마.
+  꺾쇠가 필요하면 CSS border 를 회전시켜 그려(.chev, .chev.l). CSS content 속성에도 이런 문자를 넣지 마.
+  "내려받기", "추가", "보기 더" 같은 버튼 글자 뒤에 아래쪽, 오른쪽 화살표를 장식으로 붙이지 마.
+- 링크나 버튼 여러 개를 한 줄에 붙여 쓰지 마. 카드 안의 할 일 목록은 ul > li 한 줄에 하나씩, 가로로 둘 때는 .row(간격 8px 이상)로.
 - 증감 표시는 "상승", "하락" 또는 +, - 기호로.
 
 [5. 디자인] 기본 스타일시트를 써. 크기와 정렬은 이미 맞춰 두었어.
@@ -238,7 +278,9 @@ RULES = """너는 실제 서비스 중인 사이트처럼 보이는 단일 HTML 
   자동으로 지워져. 색과 모양을 바꾸려면 :root 변수나 새 class 를 써.
 - 기본 클래스 목록
   머리: header.hdr > div.wrap.hdr-in > a.logo, nav.gnb > ul(4단계 중첩), div.searchbar(input.input + button.btn), 로그인 영역
-  꼬리: footer.ftr > div.wrap
+  꼬리: footer.ftr > div.wrap.ftr-in(링크 3~4개 + p.ftr-info 한 줄). 화면 아래에 늘 떠 있는 48px 한 줄 바(기본 스타일시트가 고정하고
+        본문 아래 여백도 줘). 두 줄 이상 쓰지 마. 약관 전문, 고객센터 상세, 사업자 정보는 고객센터 화면에.
+  회원: .pw(비밀번호 칸 + button.pw-toggle), .opts > label(라디오와 체크를 글자 버튼처럼), a.user-chip, .sns > button[data-sns]
   화면: section[data-page] (보이는 화면 하나에만 class active), .page-head, h1.page-title, h2.sec-title, p.muted, .crumb > a/span, .meta > span
   배치: .wrap, .grid.g2/.g3/.g4, .side-layout(왼쪽 aside.snb 220px + 본문), .row, .row.between, .row.end, .stack, .hero
   부품: .card, .btn, .btn-primary, .btn-sm, .btn-lg, .btn-text, .input, .select, textarea.input, .field > label + 입력 + .err,
@@ -250,7 +292,18 @@ RULES = """너는 실제 서비스 중인 사이트처럼 보이는 단일 HTML 
 [6. 구조]
 - CSS, JS, 데이터를 HTML 한 파일에 넣고, 외부 CDN, 외부 이미지, 외부 API 없이 동작하게 해. 이미지는 CSS 도형이나 인라인 SVG 로.
 - 화면 전환은 주소 해시(#/경로)로 하고, 메뉴와 목록은 <a href="#/..."> 링크로 만들어. 새로고침해도 같은 화면이 열려야 해.
-- 화면마다 <section data-page="화면이름"> 컨테이너를 HTML 에 미리 두고(8개 이상, 10개 안팎 권장), 내용은 JS 가 채워.
+- 미리보기 창(iframe srcdoc, sandbox)에서도 오류 없이 돌아가게 아래를 꼭 지켜:
+  history.pushState, history.replaceState, location.replace, location.href 대입을 쓰지 마(srcdoc 문서에서 SecurityError 가 나).
+  현재 경로는 변수(memHash)에 같이 저장하고, location.hash 는 try 안에서만 읽고 바꿔. 바꾼 뒤 hash 가 그대로면 직접 화면을 다시 그려.
+  document 에 click 리스너 하나를 두고 a[href^="#/"] 클릭을 가로채(preventDefault) 위 방식으로 옮겨. 지금 화면과 같은 주소면 다시 그리기만.
+  localStorage, sessionStorage 는 처음에 try 로 한 번 시험해 보고, 막혀 있으면 메모리 객체(getItem, setItem, removeItem, key, length)로 대신 써.
+  제출 버튼 클릭을 캡처 단계에서 받아 form 에 submit 이벤트를 직접 보내(sandbox 에 allow-forms 가 없으면 기본 제출이 막혀서).
+  처리 함수는 이 submit 이벤트에서 e.preventDefault() 하고 처리해.
+- 화면을 옮긴 뒤에는 document.activeElement.blur() 로 메뉴 링크의 포커스를 풀어(상단 드롭다운이 :focus-within 으로 열린 채 남지 않게).
+  지금 화면을 가리키는 메뉴 링크에는 aria-current="page" 를 붙여.
+- 확인 창 배경(.modal-bg)에 onclick 속성을 쓰지 말고, 배경 자신을 눌렀을 때(e.target === 배경)만 닫히게 addEventListener 로.
+  알림 띠(.toast)는 화면 오른쪽 위에 뜨고 클릭을 막지 않아(기본 스타일시트 처리).
+- 화면마다 <section data-page="화면이름"> 컨테이너를 HTML 에 미리 두고(10개 이상: 대표 업무 경로, login, signup, mypage, checkout 포함), 내용은 JS 가 채워.
   화면 전환은 section 의 class active 를 붙였다 떼는 방식으로만 해(hidden 속성이나 style.display 를 쓰지 마). 전환 뒤 맨 위로 스크롤.
 - 상단 <nav> 안의 전체 메뉴는 JS 로 만들지 말고 HTML 에 직접 써. <ul> 을 4단계 이상 중첩해
   (대분류, 중분류, 소분류, 세부 항목) 대표 업무가 그 안에서 찾아지게 해.
@@ -396,8 +449,9 @@ def type_text(key: str) -> str:
 # 이 안에는 가운뎃점, 화살표 문자, 금지 문구를 쓰지 않는다 (clean_symbols 와 review 가 건드리지 않도록).
 BASE_CSS = """
 *,*::before,*::after{box-sizing:border-box}
-:root{--primary:#2b59c3;--accent:#14866d;--text:#1f2329;--sub:#5f6670;--line:#e3e6ea;--bg:#f6f7f9;--surface:#fff;--radius:8px;--h:36px;--danger:#d14343;--ok:#1d8a4e;--warn:#b7791f}
-html body{margin:0;font-family:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;font-size:14px;line-height:1.6;letter-spacing:-.01em;color:var(--text);background:var(--bg);word-break:keep-all;-webkit-font-smoothing:antialiased}
+:root{--primary:#2b59c3;--accent:#14866d;--text:#1f2329;--sub:#5f6670;--line:#e3e6ea;--bg:#f6f7f9;--surface:#fff;--radius:8px;--h:36px;--danger:#d14343;--ok:#1d8a4e;--warn:#b7791f;--ftr-h:48px}
+html body{margin:0;font-family:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;font-size:14px;line-height:1.6;letter-spacing:-.01em;color:var(--text);background:var(--bg);word-break:keep-all;-webkit-font-smoothing:antialiased;padding-bottom:var(--ftr-h)}
+[hidden]{display:none!important}
 a{color:inherit;text-decoration:none}
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 h1,h2,h3,h4,p{margin:0}
@@ -522,11 +576,27 @@ textarea.input{height:auto;min-height:96px;padding:10px 12px;resize:vertical}
 .kpi>span{font-size:13px;color:var(--sub)}
 .kpi>b{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
 .empty{padding:48px 16px;text-align:center;color:var(--sub)}
-.toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%);padding:12px 20px;border-radius:8px;background:#1f2329;color:#fff;font-size:14px;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.toast{position:fixed;right:20px;top:72px;max-width:360px;padding:12px 18px;border-radius:8px;background:#1f2329;color:#fff;font-size:14px;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.18);pointer-events:none}
 .modal-bg{position:fixed;inset:0;background:rgba(15,20,25,.45);display:flex;align-items:center;justify-content:center;padding:24px;z-index:150}
 .modal{width:100%;max-width:440px;background:var(--surface);border-radius:12px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,.18)}
 .modal .btn{min-width:88px}
-.ftr{border-top:1px solid var(--line);background:var(--surface);padding:32px 0;font-size:13px;color:var(--sub)}
+.ftr{position:fixed;left:0;right:0;bottom:0;z-index:40;height:var(--ftr-h);border-top:1px solid var(--line);background:color-mix(in srgb,var(--surface) 94%,transparent);backdrop-filter:blur(6px);font-size:12px;color:var(--sub)}
+.ftr-in{display:flex;align-items:center;gap:16px;height:100%;overflow:hidden;white-space:nowrap}
+.ftr-in a:hover{color:var(--primary)}
+.ftr-info{margin-left:auto;overflow:hidden;text-overflow:ellipsis}
+.pw{position:relative}
+.pw .input{padding-right:68px}
+.pw-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);height:28px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:var(--sub);font-size:12px;cursor:pointer}
+.pw-toggle:hover{color:var(--primary);background:var(--bg)}
+.opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.opts>label{display:flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font-size:14px;cursor:pointer;text-align:center}
+.opts>label>input{position:absolute;opacity:0;pointer-events:none}
+.opts>label:has(input:checked){border-color:var(--primary);color:var(--primary);background:color-mix(in srgb,var(--primary) 6%,#fff);font-weight:600}
+.opts>label:has(input:focus-visible){outline:2px solid var(--primary);outline-offset:2px}
+.user-chip{display:inline-flex;align-items:center;height:30px;padding:0 10px;border-radius:15px;background:var(--bg);font-size:13px;font-weight:600}
+.user-chip:hover{color:var(--primary)}
+.sns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.sns>button{height:var(--h);border:1px solid var(--line);border-radius:6px;background:var(--surface);font-size:13px;cursor:pointer}
 @media (max-width:768px){
 .wrap{padding-left:16px;padding-right:16px}
 .menu-btn{display:inline-flex}
@@ -546,6 +616,9 @@ textarea.input{height:auto;min-height:96px;padding:10px 12px;resize:vertical}
 .dl{grid-template-columns:110px minmax(0,1fr)}
 .steps{flex-direction:column}
 .toolbar .searchbar{min-width:0;width:100%}
+.ftr-info{display:none}
+.opts,.sns{grid-template-columns:repeat(2,minmax(0,1fr))}
+.toast{left:16px;right:16px;top:68px;max-width:none}
 }
 """.strip()
 BASE_TAG = '<style id="base-ui">' + BASE_CSS + "</style>"
@@ -557,7 +630,7 @@ BASE_TAG = '<style id="base-ui">' + BASE_CSS + "</style>"
 PROTECTED_CSS = re.compile(
     r"^(?:html|body|html\s+body)(?![\w-])"
     r"|^\.(?:hdr|hdr-in|gnb|wrap|btn|btn-primary|btn-sm|btn-lg|input|select|searchbar|crumb|tabs|tbl|tbl-wrap"
-    r"|page-title|sec-title|logo|menu-btn)(?![\w-])"
+    r"|page-title|sec-title|logo|menu-btn|ftr|ftr-in|toast|pw-toggle|opts)(?![\w-])"
     r"|^(?:section)?\[data-page\](?:\.active|:not\(\.active\))?$", re.I)
 
 
@@ -624,7 +697,11 @@ PLAN_PROMPT = """너는 웹 서비스 기획자야. 첨부한 캡처와 참고 �
 [지켜야 할 것]
 - 사이트 유형: {type_rule}
 - 대표 업무: {task_line}
-- 화면은 10개 안팎(최소 8개). 대표 업무 경로(목록, 상세, 입력, 확인, 완료, 내역, 내역 상세)와 로그인, 회원가입, 마이페이지, 고객센터 같은 화면을 섞어.
+- 화면은 10개 이상(최소 8개). 대표 업무 경로(목록, 상세, 입력, 확인, 완료, 내역, 내역 상세)와 로그인, 회원가입, 마이페이지, 결제(checkout), 고객센터 화면을 꼭 넣어.
+- 데이터: 대표 업무 목록 항목 100개 이상, 분류 6개 이상, 분류마다 같은 개수(짝수). 분류 이름과 분류별 개수를 적어.
+- 회원: 로그인 방식 4가지 이상(아이디, 휴대폰 인증, 간편 로그인, 빠른 로그인 입력), 회원가입(중복 확인, 휴대폰 인증), 비밀번호 보기 버튼,
+  이름을 누르면 가는 마이페이지(탭 6개 이상).
+- 결제: 결제 수단 6개(신용카드, 간편결제, 계좌이체, 무통장입금, 휴대폰 결제, 상품권처럼). 어느 수단이 인증번호 창을 거치는지 적어.
 - 메뉴는 대분류 4~6개. 대표 업무가 들어 있는 대분류는 4단계(대분류, 중분류, 소분류, 세부 항목)까지 내려가게. 들여쓰기는 칸 2개씩.
 - 기능은 아래 기능 분류에서 서로 다른 분류 12개 이상. 기능마다 화면에 실제로 쓸 버튼이나 메뉴 글자를 적고, 그 글자 안에 분류의 낱말을 넣어.
 - 이 사이트 유형에만 어울리는 고유 기능 2개. 다른 사이트와 겹치지 않게 구체적으로.
@@ -648,6 +725,8 @@ PLAN_PROMPT = """너는 웹 서비스 기획자야. 첨부한 캡처와 참고 �
 사이트 유형: (영문 키 하나)
 대표 업무: (한 줄)
 경로: (시작 화면부터 재확인 화면까지 화면 이름을 / 로 이어서)
+데이터: (분류 이름 6개 이상과 분류별 개수, 합계 100개 이상)
+결제 수단: (6개를 쉼표로)
 화면:
 - (영문 화면 이름) | (한글 제목) | (들어갈 내용 한 줄)
 메뉴:
@@ -809,6 +888,14 @@ def check_plan(plan: str) -> tuple[str, list[str]]:
     if len(flows) < MIN_FLOWS:
         gaps.append(f"세부 흐름이 {len(flows)}개뿐이야. 로그인, 회원가입, 결제, 신청 같은 분류의 방식을 더 골라 "
                     f"{MIN_FLOWS}개 이상으로 하고, 각각 확인 순서대로 끝까지 동작하게 해.")
+    m = re.search(r"^데이터:\s*(.+)$", plan, re.M)
+    nums = [int(x) for x in re.findall(r"(\d+)\s*개", m.group(1))] if m else []
+    if not m or (nums and max(nums) < MIN_ITEMS and sum(nums) < MIN_ITEMS):
+        gaps.append(f"데이터가 {sum(nums) if nums else '?'}개야. 분류 {MIN_CATEGORIES}개 이상, 분류마다 같은 개수로 합계 {MIN_ITEMS}개 이상 적어.")
+    m = re.search(r"^결제 수단:\s*(.+)$", plan, re.M)
+    pays = [x for x in re.split(r"[,/]", m.group(1)) if x.strip()] if m else []
+    if len(pays) < MIN_PAY_METHODS:
+        gaps.append(f"결제 수단이 {len(pays)}개야. {MIN_PAY_METHODS}개를 쉼표로 적어.")
     return chosen, gaps
 
 
@@ -1245,11 +1332,51 @@ class Capturer:
                 notes.append("빈 화면: " + ", ".join(blank[:5]))
             if not routes:
                 notes.append("화면 링크(#/...)가 HTML 에 없음")
+            notes += self.smoke_srcdoc(html_path)
         except PWError as e:
             notes.append("JS 오류: 파일을 열지 못함 " + str(e).split("\n")[0][:80])
         finally:
             context.close()
         return ["JS 오류: " + e for e in list(dict.fromkeys(errors))[:5]] + notes
+
+    def smoke_srcdoc(self, html_path: Path) -> list[str]:
+        """
+        claude.ai 같은 미리보기처럼 sandbox iframe(srcdoc) 안에 넣어 열고, 메뉴 링크 몇 개를 눌러 본다.
+        history.replaceState SecurityError, 부모 주소로 새는 링크, 막힌 폼 제출을 여기서 잡는다.
+        """
+        import html as html_mod
+        from playwright.sync_api import Error as PWError
+        src = html_path.read_text(encoding="utf-8")
+        wrapper = ('<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">'
+                   f'<iframe style="width:{VIEWPORT[0]}px;height:{VIEWPORT[1]}px;border:0" sandbox="allow-scripts allow-same-origin" '
+                   f'srcdoc="{html_mod.escape(src, quote=True)}"></iframe></body></html>')
+        errors, notes = [], []
+        context = self._browser.new_context(viewport={"width": VIEWPORT[0], "height": VIEWPORT[1]}, locale="ko-KR")
+        try:
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e).split("\n")[0][:120]))
+            page.route("https://preview.local/**", lambda r: r.fulfill(status=200, content_type="text/html; charset=utf-8", body=wrapper))
+            page.goto("https://preview.local/", wait_until="load", timeout=15000)
+            page.wait_for_timeout(500)
+            frame = next((f for f in page.frames if f != page.main_frame), None)
+            if frame is None:
+                return ["미리보기: srcdoc iframe 을 열지 못함"]
+            links = frame.evaluate("(n) => [...new Set([...document.querySelectorAll('a[href^=\"#/\"]')]"
+                                   ".filter(a => a.offsetParent).map(a => a.getAttribute('href')))].slice(0, n)", 4)
+            for href in links:
+                try:
+                    frame.click(f'a[href="{href}"] >> visible=true', timeout=2000)
+                except PWError:
+                    continue
+                page.wait_for_timeout(200)
+                if len(page.frames) < 2 or not frame.url.startswith("about:srcdoc"):
+                    notes.append(f"미리보기: '{href}' 링크를 누르면 미리보기 밖(부모 주소)으로 나감 (a[href^=\"#/\"] 클릭을 가로채야 함)")
+                    break
+        except PWError as e:
+            notes.append("미리보기: 검사 중단 " + str(e).split("\n")[0][:80])
+        finally:
+            context.close()
+        return ["미리보기 JS 오류: " + e for e in list(dict.fromkeys(errors))[:3]] + notes
 
 
 # 생성된 화면의 눈에 띄는 배치 문제를 잰다 (첫 화면 기준)
@@ -1630,8 +1757,66 @@ def review(result: dict, max_chars: int) -> list[str]:
         notes.append("alert/confirm/prompt 사용")
     if re.search(r"<(?:script|link|img)[^>]+(?:src|href)=[\"']https?://", html, re.I):
         notes.append("외부 리소스(CDN 또는 이미지) 사용")
+    notes += review_member(html)
     result["stats"] = {"nav_depth": depth, "pages": pages, "features": n_features, "chars": chars, "grade": grade,
                        "found": graded["found"] if graded else [], "flows": graded["flows"] if graded else []}
+    return notes
+
+
+def _tags(html: str, tag: str) -> list[str]:
+    return re.findall(rf"<{tag}\b[^>]*>", html, re.I)
+
+
+def _attr(tag: str, name: str) -> str:
+    m = re.search(rf"\b{name}\s*=\s*([\"'])(.*?)\1", tag, re.I | re.S)
+    return m.group(2) if m else ""
+
+
+def review_member(html: str) -> list[str]:
+    """
+    미리보기(iframe srcdoc) 안전성, 회원 기능, 결제 수단, 달력, 모달 배경, 푸터 규칙 점검.
+    html_qa_playwright.py 가 잡던 문제(replaceState 오류, 가려짐, 날짜 입력칸 인식 실패 등)가 생성 단계에서 걸러지게 함.
+    """
+    notes = []
+    script = " ".join(re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.I | re.S))
+    if re.search(r"\bhistory\.(?:pushState|replaceState)\s*\(|\blocation\.replace\s*\(|\blocation\.href\s*=(?!=)", script):
+        notes.append("미리보기 오류 위험: history.pushState/replaceState 또는 location.replace/href 대입 사용"
+                     " (srcdoc 미리보기에서 SecurityError). 해시 라우터를 memHash 변수 + try 안의 location.hash 로 바꿔야 함")
+    if re.search(r"\b(?:local|session)Storage\b", script) and not re.search(r"try\s*\{[^{}]{0,300}(?:Storage|window\[)", script):
+        notes.append("미리보기 오류 위험: localStorage/sessionStorage 를 try 로 시험하지 않고 바로 씀 (막힌 환경이면 첫 화면부터 멈춤)")
+    pw = [t for t in _tags(html, "input") if _attr(t, "type").lower() == "password"]
+    if not pw:
+        notes.append("회원 기능: 비밀번호 입력칸이 없음 (로그인, 회원가입 폼 필요)")
+    elif "pw-toggle" not in html:
+        notes.append("회원 기능: 비밀번호 보기 버튼(button.pw-toggle)이 없음")
+    sns = {_attr(t, "data-sns") for t in _tags(html, "button") if _attr(t, "data-sns")}
+    if len(sns) < 3:
+        notes.append(f"회원 기능: 간편 로그인 버튼(data-sns) {len(sns)}개 (3개 이상 필요)")
+    for word, what in (("중복 확인", "아이디 중복 확인"), ("인증번호", "휴대폰 인증번호"), ("빠른 로그인", "빠른 로그인 입력 묶음")):
+        if word not in html:
+            notes.append(f"회원 기능: {what} 없음")
+    pages = {_attr(t, "data-page") for t in _tags(html, "section")}
+    if not any(p.startswith(("mypage", "my")) for p in pages):
+        notes.append("회원 기능: 마이페이지 화면(data-page=\"mypage\") 없음")
+    if "user-chip" not in html:
+        notes.append("회원 기능: 로그인 뒤 이름 링크(a.user-chip)로 마이페이지에 가는 연결 없음")
+    pay = [t for t in _tags(html, "input") if _attr(t, "type").lower() == "radio" and _attr(t, "name").lower() == "pay"]
+    if len(pay) < MIN_PAY_METHODS:
+        notes.append(f"결제 수단: name=\"pay\" 라디오 {len(pay)}개 (HTML 에 직접 {MIN_PAY_METHODS}개 필요)")
+    if any(_attr(t, "type").lower() in ("date", "month") for t in _tags(html, "input")):
+        notes.append("날짜 입력칸: input type=\"date\" 사용 (JS 달력으로 바꾸고 이동 범위 제한 없이 이전 달, 다음 달 버튼으로)")
+    if re.search(r"cal-nav[^>]{0,200}(?:\sdisabled\b|\?\s*['\"]disabled['\"])", html):
+        notes.append("날짜 입력칸: 달력 이전, 다음 버튼을 disabled 로 막음 (이동 범위 제한 없이 계속 넘어가게)")
+    tel = [t for t in _tags(html, "input") if _attr(t, "type").lower() == "tel"] + re.findall(r"['\"]tel['\"]", script)
+    if tel and "fmtPhone" not in script:
+        notes.append("회원 기능: 휴대전화 자동 하이픈(fmtPhone)이 없음 (숫자만 입력해도 010-0000-0000 이 되게)")
+    if any("modal-bg" in _attr(t, "class") and _attr(t, "onclick") for t in re.findall(r"<\w+\b[^>]*>", html)):
+        notes.append("모달 배경: .modal-bg 에 onclick 속성 사용 (addEventListener 로 e.target === 배경일 때만 닫기)")
+    ftr = re.search(r"<footer\b[^>]*>(.*?)</footer>", html, re.I | re.S)
+    if not ftr:
+        notes.append("푸터: footer.ftr 없음")
+    elif len(re.findall(r"<(?:p|div|ul|dl)\b", ftr.group(1), re.I)) > 4:
+        notes.append("푸터: 내용이 많아 48px 고정 바 한 줄에 안 들어감 (링크 3~4개와 p.ftr-info 한 줄로 줄이고 나머지는 고객센터 화면으로)")
     return notes
 
 
