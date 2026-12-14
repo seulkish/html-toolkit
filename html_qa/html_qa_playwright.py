@@ -115,6 +115,11 @@ v11에서 바뀐 점
     - 고정 바: 클릭 전에, 화면 밖이거나 가운데가 하단·상단 고정 바(fixed·sticky)에 덮인 요소를 화면 가운데로 스크롤(PRE_UNCOVER_JS)
       (스크롤해도 화면 아래에 떠 있는 푸터 때문에 맨 아래 버튼이 '가려져 클릭 불가'로 잡히던 문제. 고정 바 안의 요소는 그대로 둠)
       가운데로 옮겨도 여전히 덮이면(본문에 바 높이만큼 여백이 없는 경우) 원인과 고칠 방법(body padding-bottom)을 메시지에 적음
+
+v12에서 바뀐 점
+    - 인증 요청 버튼 인식(AUTH_SEND_RE): '인증 코드 발급'·'인증번호 재발급'처럼 '발급'으로 끝나는 버튼도 인증 요청 버튼으로 봄
+      ('인증 코드 발급' 버튼을 누르지 않은 채 123456을 넣고 '결과(성공·실패 표시)를 찾지 못함'으로 적던 오탐)
+      인증 확인 버튼을 고를 때는 '발급' 버튼을 제외(AUTH_CODE_JS의 NOT_OK)
 """
 
 import calendar
@@ -241,7 +246,7 @@ DEMO_LINE_RE = r"(체험|데모|demo|테스트|test|샘플|sample|시연).{0,8}(
 SIGNUP_TRIGGER_RE = r"회원\s*가입|가입\s*하기|회원\s*등록|계정\s*(만들기|생성)|새\s*계정|sign ?up|register|create (an )?account|\bjoin\b"
 LOGIN_TRIGGER_RE = r"^(회원\s*)?(로그인|login|log in|sign in|signin)$"
 AUTH_TEST = True             # 인증창('인증번호 받기 → 번호 입력 → 확인')이 실제로 되는지 확인
-AUTH_SEND_RE = (r"인증\s*(번호|코드)?\s*(요청|받기|발송|전송|재전송|하기)|(본인|휴대폰|이메일|메일|문자)\s*인증"
+AUTH_SEND_RE = (r"인증\s*(번호|코드)?\s*(요청|받기|발송|전송|재전송|발급|재발급|하기)|(본인|휴대폰|이메일|메일|문자)\s*인증"
                 r"|send ?(code|otp)|get ?(code|otp)")
 AUTH_OK_RE = r"인증\s*확인|확인|완료|제출|\bverify\b|\bconfirm\b|\bsubmit\b|\bok\b"
 AUTH_HINT_RE = r"인증|코드|otp|verif|code|authnum|\bpin\b"   # [v2] 'auth' 단독 제외(auth-name 같은 이름 칸 오인 방지)
@@ -1170,7 +1175,7 @@ AUTH_CODE_JS = r"""
   }
   if (!input) return null;
   input.setAttribute('data-qa-auth-code', '1');
-  const NOT_OK = /재전송|다시|resend|받기|요청|발송|취소|닫기|중복|cancel|close/i;
+  const NOT_OK = /재전송|다시|resend|받기|요청|발송|발급|취소|닫기|중복|cancel|close/i;
   // 확인 버튼: ⓪ 인증번호 칸만 감싼 묶음(같은 줄) 안의 '확인·완료'류 버튼 ① 입력칸이 속한 폼의 제출 버튼 ② 가까운 상위 요소의 '확인·완료'류 버튼
   const okIn = (root) => [...root.querySelectorAll('button, input[type=button], input[type=submit], [role=button], [onclick], a')]
     .find(e => vis(e) && !e.disabled && ox.test(txt(e)) && !NOT_OK.test(txt(e))) || null;
