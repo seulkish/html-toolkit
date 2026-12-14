@@ -102,6 +102,19 @@ v10에서 바뀐 점
       (SVG 아이콘·차트 안의 <a href>는 e.href가 문자열이 아니어서 absu.startswith()에서 AttributeError가 나고,
        그 파일의 클릭·폼·캘린더 검사를 모두 건너뛴 채 '검수 중단'으로 끝나던 문제. 잘못된 주소는 빈 문자열로 건너뜀)
     - 원본(html_qa_playwright.py)과 _edit 버전을 이 파일 하나로 합침
+
+v11에서 바뀐 점
+    - 비회원 기록 비교: 화면 글자를 재기 전에 마우스를 왼쪽 가장자리(POINTER_REST)로 치우고 포커스를 풂(_rest_pointer)
+      ('예약' 메뉴를 누른 뒤 마우스가 메뉴 위에 남아 열린 드롭다운의 '예약·결제 내역'이 '새로 생긴 글자'로 잡히고,
+       로그인 뒤 마이페이지 메뉴의 같은 글자 때문에 '비회원 기록이 초기화되지 않음'으로 적던 오탐)
+    - 모달 배경: 화면의 BACKDROP_MIN_AREA%(60) 이상을 덮는 fixed 요소가 안에 버튼을 품고 있으면 '배경 막'으로 보고
+      가운데가 아니라 가장자리(4,4)를 클릭(BACKDROP_JS)
+      (onclick 으로 '바깥을 누르면 닫기'를 단 배경의 가운데를 눌러 모달 본문이 눌리고 '화면 변화 없음'으로 적던 오탐)
+    - 캘린더: 앞 화면에서 이미 잰 캘린더·날짜 입력칸이 다른 화면(상세 2번 등)에 또 나오면 '인식함'으로 처리
+      (건너뛴 화면에서 class 이름의 'calendar' 글자만 보고 '캘린더를 자동 인식 못 함'(주의)으로 적던 오탐)
+    - 고정 바: 클릭 전에, 화면 밖이거나 가운데가 하단·상단 고정 바(fixed·sticky)에 덮인 요소를 화면 가운데로 스크롤(PRE_UNCOVER_JS)
+      (스크롤해도 화면 아래에 떠 있는 푸터 때문에 맨 아래 버튼이 '가려져 클릭 불가'로 잡히던 문제. 고정 바 안의 요소는 그대로 둠)
+      가운데로 옮겨도 여전히 덮이면(본문에 바 높이만큼 여백이 없는 경우) 원인과 고칠 방법(body padding-bottom)을 메시지에 적음
 """
 
 import calendar
@@ -264,6 +277,12 @@ LOGIN_SUCCESS_WORDS = ("로그인했", "로그인되었", "로그인 되었", "�
 LOGOUT_SEARCH = True         # 로그아웃 버튼이 지금 화면에 없으면 '마이페이지'·'내 정보' 같은 메뉴를 눌러 그 화면에서 찾음
 LOGOUT_SEARCH_MAX = 3        # 그런 메뉴를 몇 개까지 눌러 볼지
 ACCOUNT_LINK_RE = r"마이\s*페이지|내\s*정보|내\s*계정|회원\s*정보|계정\s*(설정|관리|정보)?$|프로필|my ?page|my ?account|^account$|profile|^설정$|^settings$|.{1,10}님$"
+# ── v11 추가 설정 ──
+PRE_UNCOVER = True           # 클릭 전에, 하단·상단 고정 바(fixed·sticky)에 덮였거나 화면 밖인 요소를 화면 가운데로 스크롤해 둠
+BACKDROP_MIN_AREA = 60       # 화면의 이 비율(%) 이상을 덮는 fixed 요소가 안에 버튼을 품고 있으면 '모달 배경'으로 보고 가장자리(4,4)를 클릭
+# 가림 진단에서 '고정 바'로 볼 요소(이 안의 요소가 가리고 있고 fixed·sticky이면 고정 바로 판정)
+FIXED_BAR_SELECTOR = "footer, header, [role=contentinfo], [role=banner], [class*=footer], [class*=ftr], [class*=bottom-bar], [class*=tabbar]"
+POINTER_REST = (2, VIEWPORT_SIZE[1] // 2)   # 화면 글자를 비교하기 전에 마우스를 놓아 둘 자리(메뉴·하단 바가 없는 왼쪽 가장자리)
 NO_TARGET_MSG = "action·onsubmit·submit 리스너가 모두 없는 <form> 태그 (전송 대상 불명)"
 # ────────────────────────────────
 
@@ -948,6 +967,43 @@ els => els.map(e => {
 })
 """
 
+# [v11] 클릭할 요소가 '배경 막'인지: 화면의 BACKDROP_MIN_AREA% 이상을 덮는 fixed 요소이면서 안에 다른 버튼·입력칸을 품고 있음
+#       (onclick 으로 '바깥을 누르면 닫기'를 단 모달 배경. 가운데를 누르면 모달 본문이 눌려 '변화 없음'으로 잡히던 오탐)
+BACKDROP_JS = r"""
+(el, minArea) => {
+  const st = getComputedStyle(el);
+  if (st.position !== 'fixed') return false;
+  const r = el.getBoundingClientRect();
+  const area = 100 * Math.min(r.width, innerWidth) * Math.min(r.height, innerHeight) / (innerWidth * innerHeight);
+  if (area < minArea) return false;
+  return !!el.querySelector('a[href], button, input, select, textarea, [onclick], [role=button]');
+}
+"""
+
+# [v11] 클릭 전 가림 예방: 요소가 화면 밖이거나, 가운데 지점이 화면 위·아래 고정 바(fixed·sticky)에 덮여 있으면
+#       화면 가운데로 스크롤해 둠(스크롤해도 따라다니는 하단 바·상단 헤더 때문에 '가려져 클릭 불가'로 잡히지 않게).
+#       요소 자신이 고정 바 안에 있으면(헤더 메뉴·하단 바 링크) 건드리지 않음
+PRE_UNCOVER_JS = r"""
+(el) => {
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const pinned = (n) => { for (let e = n; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+    const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
+  if (pinned(el)) return false;
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const off = y < 0 || y > innerHeight || x < 0 || x > innerWidth;
+  if (!off) {
+    const top = document.elementFromPoint(x, y);
+    if (!top || top === el || el.contains(top)) return false;
+    const lab = top.closest('label');
+    if (lab && lab.control === el) return false;
+    if (!pinned(top)) return false;
+  }
+  el.scrollIntoView({ block: 'center', inline: 'nearest' });
+  return true;
+}
+"""
+
 # 자동 검사가 다루지 못하는 요소가 페이지에 있는지
 PAGE_FEATURES_JS = """
 () => ({
@@ -1474,8 +1530,9 @@ class CoveredError(PWError):
 
 
 # 요소 가운데 지점에서 맨 위에 있는 요소를 조사(가림 진단). 가려져 있지 않으면 null
+# [v11] barSel: 가리는 요소가 화면 위·아래 고정 바(fixed·sticky인 footer·header 등) 안에 있으면 bar='bottom'/'top'
 COVER_AT_JS = r"""
-(sel) => {
+([sel, barSel]) => {
   const el = document.querySelector(sel);
   if (!el) return null;
   el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -1498,7 +1555,9 @@ COVER_AT_JS = r"""
   const focusMenu = !!focusLi && focusLi.contains(top) && focusLi.matches(':focus-within');
   return { who: '<' + top.tagName.toLowerCase() + (top.id ? '#' + top.id : '') + cls + '>', pos: st.position, z: st.zIndex,
            area, fixed: st.position === 'fixed' || st.position === 'sticky', clear, w: innerWidth, h: innerHeight,
-           focusMenu, focusText: focusMenu ? ((ae.innerText || ae.value || ae.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 20)) : '' };
+           focusMenu, focusText: focusMenu ? ((ae.innerText || ae.value || ae.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 20)) : '',
+           bar: (() => { try { const b = top.closest(barSel); if (!b) return ''; const p = getComputedStyle(b).position;
+             if (p !== 'fixed' && p !== 'sticky') return ''; return b.getBoundingClientRect().top > innerHeight / 2 ? 'bottom' : 'top'; } catch (e) { return ''; } })() };
 }
 """
 
@@ -1828,7 +1887,7 @@ class FileTester:
 
     def _cover_at(self, selector):
         try:
-            return self.page.evaluate(COVER_AT_JS, selector)
+            return self.page.evaluate(COVER_AT_JS, [selector, FIXED_BAR_SELECTOR])
         except PWError:
             return None
 
@@ -1872,6 +1931,12 @@ class FileTester:
                     "no": " · 코드로 직접 눌러도 변화 없음(가려짐과 별개로 반응이 없음)", None: ""}[probe]
             if not info:
                 level, msg = "주의", "다른 요소에 가려져 클릭 불가(가리는 요소는 확인하지 못함 — 일시적인 로딩·애니메이션일 수 있음)" + tail
+            elif info.get("bar"):
+                # [v11] 하단·상단 고정 바: 요소를 화면 가운데로 옮겨도 바가 덮음 = 본문 끝에 바 높이만큼 여백이 없음
+                side = "하단" if info["bar"] == "bottom" else "상단"
+                pad = "padding-bottom" if info["bar"] == "bottom" else "padding-top(또는 scroll-padding-top)"
+                level, msg = "주의", (f"다른 요소에 가려져 클릭 불가: 화면 {side} 고정 바 {info['who']}가 가운데로 스크롤해도 덮고 있음"
+                                      f" — 본문(body)에 고정 바 높이만큼 {pad}를 주어 마지막 내용이 바 위로 올라오게 해야 함{tail}")
             elif info.get("focusMenu"):
                 level, msg = "주의", (f"다른 요소에 가려져 클릭 불가: 앞서 누른 메뉴 '{info['focusText']}'에 포커스가 남아"
                                       f" 드롭다운 {info['who']}이(가) 열린 채로 덮고 있음(마우스를 치워도 닫히지 않음 — CSS :focus-within)"
@@ -1897,8 +1962,20 @@ class FileTester:
         loc = self.page.locator(selector)
         if loc.count() == 0:
             return None
+        click_opts = {}
+        try:   # [v11] 모달 배경(바깥을 누르면 닫힘)은 가운데(모달 본문)가 아니라 가장자리를 누름
+            if loc.first.evaluate(BACKDROP_JS, BACKDROP_MIN_AREA):
+                click_opts = {"position": {"x": 4, "y": 4}}
+        except PWError:
+            pass
+        if PRE_UNCOVER and not click_opts:   # [v11] 하단·상단 고정 바에 덮인(또는 화면 밖) 요소는 미리 화면 가운데로
+            try:
+                if loc.first.evaluate(PRE_UNCOVER_JS):
+                    self.page.wait_for_timeout(80)
+            except PWError:
+                pass
         try:
-            loc.first.hover(timeout=1000)   # hover 효과를 클릭 반응으로 오인하지 않도록 먼저 올려 둠
+            loc.first.hover(timeout=1000, **click_opts)   # hover 효과를 클릭 반응으로 오인하지 않도록 먼저 올려 둠
         except PWError:
             pass
         self.page.wait_for_timeout(120)
@@ -1913,7 +1990,7 @@ class FileTester:
         except PWError:
             selected = False
         try:
-            loc.first.click(timeout=2000)
+            loc.first.click(timeout=2000, **click_opts)
         except PWError as e:
             # 다른 요소에 가려졌으면: 떠 있는 팝업 닫기 → 가림이 풀리길 기다림(로딩 화면 등) → 한 번 더 클릭
             # (고정 헤더·잠깐 떴다 사라지는 안내창·로딩 화면 때문에 사람은 되는데 자동 클릭만 막히는 경우)
@@ -1934,7 +2011,7 @@ class FileTester:
             before_visual = visual_hash(self.page)
             store_before = self._storage()
             animated = False
-            loc.first.click(timeout=2000)
+            loc.first.click(timeout=2000, **click_opts)
         self.clicks_used += 1
         self.page.wait_for_timeout(CLICK_WAIT_MS)
         self.wait_settled()
@@ -2874,6 +2951,19 @@ class FileTester:
             self.page.wait_for_timeout(LOAD_WAIT_MS)
             self.wait_settled()
 
+    def _rest_pointer(self):
+        """
+        [v11] 화면 글자를 비교하기 전에 마우스를 가장자리(POINTER_REST)로 치우고 포커스를 풂.
+        앞서 누른 메뉴 위에 마우스가 남아 :hover·:focus-within 드롭다운이 열린 채면 그 안의 글자가 '새로 생긴 글자'로 섞임
+        ('예약' 메뉴를 누른 뒤 열린 드롭다운의 '예약·결제 내역'이 마이페이지 메뉴 글자와 같아 '기록이 초기화되지 않음'으로 적던 오탐)
+        """
+        try:
+            self.page.mouse.move(*POINTER_REST)
+            self.page.evaluate("() => { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); }")
+            self.page.wait_for_timeout(120)
+        except PWError:
+            pass
+
     def _make_guest_records(self, l):
         """
         비회원 상태에서 '담기·찜·저장' 같은 버튼과 검색·메모 폼으로 기록을 남기고,
@@ -2881,6 +2971,7 @@ class FileTester:
         """
         conf = LOGIN_STATE_SELECTORS.get(self.file.name, {})
         try:
+            self._rest_pointer()   # [v11]
             base_text = set(self.page.evaluate(TEXT_LINES_JS))
             base_store = self.page.evaluate(STORAGE_JS)
             tried, done = [], []
@@ -2911,6 +3002,7 @@ class FileTester:
                     pass
                 self._back_to(l["url"])
             self.events = []
+            self._rest_pointer()   # [v11] 마지막 클릭 자리의 hover 드롭다운 글자가 섞이지 않게
             lines = [x for x in self.page.evaluate(TEXT_LINES_JS)
                      if x not in base_text and not GUEST_MESSAGE_RE.search(x)][:50]
             now_store = self.page.evaluate(STORAGE_JS)
@@ -2923,6 +3015,7 @@ class FileTester:
 
     def _check_guest_records(self, rec, where, flow):
         """로그인 직후: 비회원 때 생긴 화면 글자·저장값이 그대로 남아 있는지"""
+        self._rest_pointer()   # [v11] 로그인 버튼 위에 남은 마우스·포커스로 열린 메뉴 글자를 빼고 비교
         try:
             now_text = set(self.page.evaluate(TEXT_LINES_JS))
             now_store = self.page.evaluate(STORAGE_JS)
@@ -3482,6 +3575,7 @@ class FileTester:
             for c in scan["cals"]:
                 key = (c["prev"], c["next"], c["text"])
                 if key in seen_titles:
+                    found = True   # [v11] 앞 화면에서 이미 잰 캘린더(같은 제목·버튼): 인식은 된 것
                     continue
                 seen_titles.add(key)
                 found = True
@@ -3514,6 +3608,7 @@ class FileTester:
             for d in scan["inputs"]:
                 key = (d["type"], d["name"])
                 if key in seen_inputs:
+                    found = True   # [v11] 앞 화면에서 이미 잰 날짜 입력칸(상세 화면마다 같은 입력칸): 인식은 된 것
                     continue
                 seen_inputs.add(key)
                 found = True
