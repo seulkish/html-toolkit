@@ -3,7 +3,8 @@ result.csv의 new_filename 열에 적힌 이름으로 HTML 파일명을 바꿉�
 result.csv는 html_grader_functions.py가 만드는 결과 파일이고, 그 파일을 그대로 읽습니다.
   1) python html_grader_functions.py  -> result.csv 생성 (no, id, filename, new_filename, grade, ...)
      new_filename은 grader가 규칙({id 3자리}_{날짜}_{작성자}.html)대로 채움. 날짜 구간은 grader의 NEW_NAME_DATES
-  2) python rename_html.py            -> 파일명 변경 + result.csv의 filename도 새 이름으로 맞춤
+  2) python rename_html.py            -> 파일명 변경 + result.csv의 current_filename을 새 이름으로 맞춤
+     (filename 열은 '원래 파일명'이라 그대로 둠. current_filename 열이 없는 예전 result.csv는 filename을 고침)
   new_filename이 빈칸인 행은 바꾸지 않습니다. 규칙에 없는 id는 result.csv에 새 이름을 직접 적어도 됩니다.
 
 new_filename이 적힌 id만 골라 바꿉니다. 폴더에 파일이 더 있어도 나머지 파일은 건드리지 않습니다.
@@ -31,7 +32,7 @@ from pathlib import Path
 # ===== 기본 폴더 설정 =====================
 HTML_FOLDER = "html_input_files" # HTML 파일이 있는 폴더
 CSV_FILE = "result.csv"          # html_grader_functions.py의 결과 파일 (OUTPUT_CSV와 같은 이름)
-UPDATE_CSV = True                # True: 이름을 바꾼 뒤 result.csv의 filename 열도 새 이름으로 맞춤
+UPDATE_CSV = True                # True: 이름을 바꾼 뒤 result.csv의 current_filename 열을 새 이름으로 맞춤
 # ==========================================
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -101,14 +102,19 @@ def load_mapping(csv_path):
     if blank:
         print(f"[CSV] new_filename이 빈 {blank}행은 이름을 바꾸지 않고 건너뜁니다.")
 
+    # 새 이름을 적을 열: current_filename(새 result.csv) → 없으면 filename(예전 result.csv)
+    #   새 result.csv의 filename은 '원래 파일명'이므로 덮어쓰지 않는다.
+    update_col = col.get("current_filename", col.get("filename"))
+    update_name = "current_filename" if "current_filename" in col else "filename"
     source = {"path": csv_path, "encoding": enc, "table": table, "row_of": row_of,
-              "filename_col": col.get("filename")}  # filename 열은 result.csv에만 있음
+              "filename_col": update_col, "filename_col_name": update_name}
     return mapping, source
 
 
 def update_csv_filenames(source, results):
     """
-    result.csv의 filename 칸을 실제 파일명(새 이름)으로 맞춤. 다른 칸과 다른 행은 그대로 둠.
+    result.csv의 current_filename 칸(없으면 filename 칸)을 실제 파일명(새 이름)으로 맞춤.
+    다른 칸과 다른 행은 그대로 둠.
     고친 행 수를 돌려줌. CSV가 열려 있어(엑셀 등) 저장하지 못하면 None
     """
     table, col = source["table"], source["filename_col"]
@@ -232,7 +238,7 @@ def main():
                     note = f"복구 실패, 임시 파일명: {tmp.name}"
                 row.update(status="실패", reason=f"변경 오류: {e} / {note}")
 
-        # result.csv의 filename도 새 이름으로 맞춤 (예전 형식 CSV에는 filename 열이 없어 하지 않음)
+        # result.csv의 current_filename(없으면 filename)을 새 이름으로 맞춤 (둘 다 없는 예전 형식 CSV는 하지 않음)
         if UPDATE_CSV and source["filename_col"] is not None:
             synced = update_csv_filenames(source, results)
 
@@ -254,9 +260,9 @@ def main():
     if failed:
         print(f"실패·건너뜀 CSV: {folder / f'rename_failed_{stamp}.csv'}")
     if synced:
-        print(f"{csv_path.name}의 filename {synced}건을 새 이름으로 맞췄습니다.")
+        print(f"{csv_path.name}의 {source['filename_col_name']} {synced}건을 새 이름으로 맞췄습니다.")
     elif synced is None:
-        print(f"[주의] {csv_path.name} 파일이 열려 있어(엑셀 등) filename을 새 이름으로 맞추지 못했습니다.")
+        print(f"[주의] {csv_path.name} 파일이 열려 있어(엑셀 등) {source['filename_col_name']}을 새 이름으로 맞추지 못했습니다.")
         print("       파일명 변경은 끝났습니다. CSV를 닫고 이 스크립트를 한 번 더 실행하면 맞춰집니다.")
 
 

@@ -14,8 +14,10 @@ HTML 파일 난이도(Grade) 평가 + 주요 기능 추출 스크립트
      - 예) 결제   → 간편결제 / 카드 / 계좌이체 / 상품권 / 포인트 / 쿠폰 ...
      - 흐름마다 'AI가 시뮬레이션을 짤 때 확인할 순서(체크포인트)'를 함께 기록한다.
   6. 결과를 result.csv에 기록한다.
-     (no, id, filename, new_filename, grade, grade_memo, functions, flow_count,
+     (no, id, filename, current_filename, new_filename, grade, grade_memo, functions, flow_count,
       function_evidence, simulation_flows)
+     - current_filename : 지금 폴더에 있는 실제 파일명. rename_html.py가 이름을 바꾸면
+                          이 칸만 새 이름으로 고친다. (filename은 원래 이름 그대로)
      - filename : 원래 파일명. 처음 실행할 때의 이름을 적고, 이름을 바꾼 뒤 다시 실행해도
                   이전 result.csv에서 이어받아 맨 처음 이름을 그대로 유지한다.
   7. [rename 연동] result.csv를 rename_html.py가 그대로 읽을 수 있게 한다.
@@ -50,8 +52,7 @@ OUTPUT_CSV_NO_RENAME = "result_no_rename.csv"   # rename 안 할 때 결과 파�
 #   - 구간이 겹치면 위에 적은 줄이 우선입니다. 자동 채움을 끄려면 NEW_NAME_DATES = [] 로 비워 두세요.
 NEW_NAME_AUTHOR = "sklee"
 NEW_NAME_DATES = [
-    (151, 170, "20261022"),
-    (171, 200, "20261023"),
+    (391, 410, "20261208"),
 ]
 
 # 기능 사전: {기능명: [이 기능이 있다고 볼 단어들]}
@@ -779,9 +780,10 @@ def read_previous_rows(csv_path, strict=True):
 def match_previous_rows(html_files, old_rows):
     """
     지금 폴더의 파일마다 이전 result.csv의 어느 행인지 찾는다.
-      ① 지금 파일명 == 이전 filename      (아직 이름을 바꾸지 않음)
-      ② 지금 파일명 == 이전 new_filename  (rename_html.py로 이름을 바꿈)
-      ③ 위 둘로 못 찾으면 같은 id끼리 이어 준다. (예: 1_a.html → 001_b.html)
+      ① 지금 파일명 == 이전 current_filename (rename_html.py가 적어 둔 실제 파일명)
+      ② 지금 파일명 == 이전 filename         (아직 이름을 바꾸지 않음)
+      ③ 지금 파일명 == 이전 new_filename     (rename_html.py로 이름을 바꿈)
+      ④ 위로 못 찾으면 같은 id끼리 이어 준다. (예: 1_a.html → 001_b.html)
          같은 id가 여러 개라 어느 쪽인지 알 수 없으면 이어받지 않는다.
     이전 행 하나는 파일 하나에만 이어 준다.
     돌려주는 값: {지금 파일명: 이전 행}
@@ -789,7 +791,7 @@ def match_previous_rows(html_files, old_rows):
     rows = [row for row in old_rows if (row.get("filename") or "").strip()]
     matched, used = {}, set()
 
-    for column in ("filename", "new_filename"):          # ①, ②
+    for column in ("current_filename", "filename", "new_filename"):   # ①, ②, ③
         where = {}                                       # {값: [그 값을 가진 행 번호]}
         for i, row in enumerate(rows):
             value = (row.get(column) or "").strip()
@@ -803,7 +805,7 @@ def match_previous_rows(html_files, old_rows):
                 matched[name] = rows[candidates[0]]
                 used.add(candidates[0])
 
-    left_rows, left_files = {}, {}                       # ③ 남은 것끼리 id로 묶기
+    left_rows, left_files = {}, {}                       # ④ 남은 것끼리 id로 묶기
     for i, row in enumerate(rows):
         if i not in used:
             left_rows.setdefault(get_file_id(row["filename"].strip()), []).append(i)
@@ -911,9 +913,10 @@ if __name__ == "__main__":
     # 2~5. 파일을 하나씩 평가해서 결과 모으기
     FIELDS = ["no"]
     if USE_RENAME:
-        FIELDS += ["id", "filename", "new_filename"]     # id, new_filename: rename_html.py가 읽는 열 / filename: 원래 파일명
+        # id, new_filename: rename_html.py가 읽는 열 / filename: 원래 파일명 / current_filename: 지금 파일명
+        FIELDS += ["id", "filename", "current_filename", "new_filename"]
     else:
-        FIELDS += ["filename"]                           # filename: 원래 파일명
+        FIELDS += ["filename", "current_filename"]       # filename: 원래 파일명 / current_filename: 지금 파일명
     FIELDS += ["grade", "grade_memo", "functions", "flow_count",
                "function_evidence", "simulation_flows"]
     rows = []
@@ -927,7 +930,8 @@ if __name__ == "__main__":
                 "flow_count": 0, "function_evidence": "", "simulation_flows": "",
             }
 
-        row = {"no": no, "filename": original_names[filename], **result}   # filename = 원래 파일명
+        row = {"no": no, "filename": original_names[filename],             # filename = 원래 파일명
+               "current_filename": filename, **result}                      # current_filename = 지금 파일명
         if USE_RENAME:
             row["id"] = get_file_id(filename)
             row["new_filename"] = new_names[filename]
