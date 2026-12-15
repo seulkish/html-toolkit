@@ -120,6 +120,14 @@ v12에서 바뀐 점
     - 인증 요청 버튼 인식(AUTH_SEND_RE): '인증 코드 발급'·'인증번호 재발급'처럼 '발급'으로 끝나는 버튼도 인증 요청 버튼으로 봄
       ('인증 코드 발급' 버튼을 누르지 않은 채 123456을 넣고 '결과(성공·실패 표시)를 찾지 못함'으로 적던 오탐)
       인증 확인 버튼을 고를 때는 '발급' 버튼을 제외(AUTH_CODE_JS의 NOT_OK)
+
+v13에서 바뀐 점
+    - 로그아웃 전 열린 창 닫기(_dismiss_modals, MODAL_CLOSE_JS): 로그아웃 버튼을 찾기 전에 열려 있는 창(모달)을
+      닫기 버튼(닫기·×·aria-label 'close'·data-action="close" 등)으로 닫고, 버튼이 없으면 Esc를 누름.
+      창 안에 로그아웃 버튼이 있으면(계정 메뉴·로그아웃 확인 창) 닫지 않음
+      (가입·로그인 뒤 페이지가 '로그인 후 원래 보던 화면으로 돌아가기' 기능으로 '내 정보 수정' 같은 창을 띄우면,
+       그 창이 헤더의 로그아웃 버튼을 가려 클릭 시간 초과 → 가입 → 로그인 연속 검사가 '검사 중단(Locator.click: Timeout)'으로 끝나고,
+       가입 전에 나온 '가입되지 않은 아이디입니다' 문구가 '로그인 체크 필요(주의)'로 남던 오탐)
 """
 
 import calendar
@@ -289,6 +297,8 @@ BACKDROP_MIN_AREA = 60       # 화면의 이 비율(%) 이상을 덮는 fixed �
 FIXED_BAR_SELECTOR = "footer, header, [role=contentinfo], [role=banner], [class*=footer], [class*=ftr], [class*=bottom-bar], [class*=tabbar]"
 POINTER_REST = (2, VIEWPORT_SIZE[1] // 2)   # 화면 글자를 비교하기 전에 마우스를 놓아 둘 자리(메뉴·하단 바가 없는 왼쪽 가장자리)
 NO_TARGET_MSG = "action·onsubmit·submit 리스너가 모두 없는 <form> 태그 (전송 대상 불명)"
+# ── v13 추가 설정 ──
+DISMISS_MODAL_BEFORE_LOGOUT = True   # 로그아웃 버튼을 찾기 전에 열려 있는 창(모달)을 닫음(창이 헤더의 로그아웃 버튼을 가리는 경우)
 # ────────────────────────────────
 
 CLICKABLE_SELECTOR = (
@@ -1235,6 +1245,28 @@ MODAL_CONTINUE_JS = r"""
   if (!el) return null;
   el.setAttribute('data-qa-continue', '1');
   return txt(el).slice(0, 20);
+}
+"""
+
+# [v13] 로그아웃 전에 닫을 '열린 창(모달)'. 닫기 버튼(닫기·×·aria-label 'close'·data-action="close" 등)에 번호표(data-qa-mclose)를 붙임.
+#       창 안에 로그아웃 버튼이 있으면(계정 메뉴·로그아웃 확인 창) 닫지 않음
+MODAL_CLOSE_JS = r"""
+() => {
+  document.querySelectorAll('[data-qa-mclose]').forEach(e => e.removeAttribute('data-qa-mclose'));
+  const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const txt = (e) => (e.innerText || e.value || '').trim().replace(/\s+/g, ' ');
+  const modals = [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role=dialog], [role=alertdialog]')].filter(vis);
+  const top = document.querySelector('dialog:modal') || modals[modals.length - 1];
+  if (!top) return null;
+  const ctrls = [...top.querySelectorAll('button, a, [role=button], [onclick], input[type=button]')].filter(b => vis(b) && !b.disabled);
+  if (ctrls.some(b => /로그아웃|logout|log ?out|sign ?out/i.test(txt(b) + ' ' + (b.getAttribute('aria-label') || '')))) return null;
+  const meta = (b) => [b.getAttribute('aria-label'), b.title, typeof b.className === 'string' ? b.className : '',
+    ...[...b.attributes].filter(a => /^data-(?!qa-)/.test(a.name)).map(a => a.value)].filter(Boolean).join(' ');
+  const btn = ctrls.find(b => /^(닫기|창 ?닫기|취소|close|cancel|x|×|✕|✖)$/i.test(txt(b)) || /close|닫기|btn[_-]?x/i.test(meta(b)));
+  const label = (top.getAttribute('aria-label') || (top.innerText || '').trim().split('\n')[0] || '').slice(0, 20);
+  if (btn) { btn.setAttribute('data-qa-mclose', '1'); return { label, button: true }; }
+  return { label, button: false };
 }
 """
 
@@ -3461,11 +3493,41 @@ class FileTester:
                 pass
             self.events = []
 
+    def _dismiss_modals(self, tries=3):
+        """
+        [v13] 로그아웃 버튼을 찾기 전에 열려 있는 창(모달)을 닫음. 닫기 버튼이 있으면 누르고, 없으면 Esc.
+        (가입·로그인 뒤 페이지가 '원래 보던 화면'으로 돌아가며 '내 정보 수정' 같은 창을 띄우면,
+         그 창이 헤더의 로그아웃 버튼을 가려 클릭 시간 초과 → 가입 → 로그인 연속 검사가 '검사 중단'으로 끝나던 오탐)
+        """
+        if not DISMISS_MODAL_BEFORE_LOGOUT:
+            return
+        for _ in range(tries):
+            try:
+                found = self.page.evaluate(MODAL_CLOSE_JS)
+            except PWError:
+                return
+            if not found:
+                return
+            before = state_hash(self.page)
+            try:
+                if found["button"]:
+                    self.page.locator("[data-qa-mclose]").first.click(timeout=1500)
+                else:
+                    self.page.keyboard.press("Escape")
+            except PWError:
+                pass
+            self.page.wait_for_timeout(CLICK_WAIT_MS)
+            self.wait_settled()
+            if state_hash(self.page) == before:
+                return   # 닫히지 않음 → 더 시도해도 같으므로 중단
+
     def _find_logout(self):
         """
         보이는 로그아웃 버튼에 번호표(data-qa-logout)를 붙이고 그 글자를 돌려줌.
         [v5] 지금 화면에 없고 로그인 버튼도 보이지 않으면(=로그인 상태로 보이면) '마이페이지'·'내 정보' 같은 메뉴를 눌러 그 화면에서 찾음.
+        [v13] 찾기 전에 열려 있는 창(모달)을 닫음(창이 헤더의 로그아웃 버튼을 가려 클릭이 시간 초과되지 않도록)
         """
+        self._dismiss_modals()
         label = self.page.evaluate(LOGOUT_TAG_JS)
         if label or not LOGOUT_SEARCH:
             return label
