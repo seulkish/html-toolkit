@@ -128,6 +128,19 @@ v13에서 바뀐 점
       (가입·로그인 뒤 페이지가 '로그인 후 원래 보던 화면으로 돌아가기' 기능으로 '내 정보 수정' 같은 창을 띄우면,
        그 창이 헤더의 로그아웃 버튼을 가려 클릭 시간 초과 → 가입 → 로그인 연속 검사가 '검사 중단(Locator.click: Timeout)'으로 끝나고,
        가입 전에 나온 '가입되지 않은 아이디입니다' 문구가 '로그인 체크 필요(주의)'로 남던 오탐)
+
+v14에서 바뀐 점
+    - 라디오 채우기(FILL_FORM_JS): 같은 이름의 라디오를 모두 차례로 체크하지 않고, 이미 선택된 것이 있으면 그대로 두고
+      없을 때만 보이는 첫 보기를 선택(예전에는 마지막 보기가 남아 '개인/기업 회원' 중 '기업'이 골라짐)
+    - 숨겨진 칸 건너뛰기(FILL_SKIP_HIDDEN): hidden 속성·display:none 묶음 안의 칸, 크기 0인 칸은 값을 넣지 않음
+      (꾸민 체크박스·라디오·select는 원래 칸을 숨기므로 자기 자신이 아니라 감싼 묶음만 봄)
+      (숨은 '사업자등록번호' 칸에 '테스트'가 들어가 가입이 막히던 문제)
+    - 인증번호 칸 구분: one-time-code·'인증번호'·OTP 표시가 있는 칸은 이메일·아이디 칸으로 보지 않고 비워 둠
+      (aria-label '이메일 인증번호' 칸에 이메일 주소를 넣던 문제. 값은 인증창 검사에서 넣음)
+    - 가입 막힘 판정(SIGNUP_STUCK_CHECK): 가입 → 로그인 연속 검사에서 가입 제출 뒤 가입 폼이 그대로 보이고
+      오류 칸(.err·.error·role=alert 등)에 새 문구가 생기거나 '~해 주세요'류 검증 문구가 새로 나타나면 '가입 실패'로 보고 멈춤
+      ('사업자등록번호 숫자 10자리를 입력해 주세요'처럼 FAIL_WORDS에 없는 문구라 가입이 된 줄 알고 로그인해,
+       '회원가입한 계정으로 로그인 실패'(오류)로 적던 오탐 → 이제 '자동 회원가입이 입력 검증에 막힘'(주의)으로 적음)
 """
 
 import calendar
@@ -299,6 +312,15 @@ POINTER_REST = (2, VIEWPORT_SIZE[1] // 2)   # 화면 글자를 비교하기 전�
 NO_TARGET_MSG = "action·onsubmit·submit 리스너가 모두 없는 <form> 태그 (전송 대상 불명)"
 # ── v13 추가 설정 ──
 DISMISS_MODAL_BEFORE_LOGOUT = True   # 로그아웃 버튼을 찾기 전에 열려 있는 창(모달)을 닫음(창이 헤더의 로그아웃 버튼을 가리는 경우)
+# ── v14 추가 설정 ──
+FILL_SKIP_HIDDEN = True      # 폼을 채울 때 숨겨진 칸(hidden 속성·display:none 묶음 안·크기 0)은 건너뜀. False면 예전처럼 모두 채움
+SIGNUP_STUCK_CHECK = True    # 가입 → 로그인 연속 검사에서 가입이 입력 검증에 막혔는지 확인하고, 막혔으면 로그인으로 넘어가지 않음
+# 가입 폼 안에서 오류 문구로 볼 요소(입력칸·버튼을 품은 묶음은 제외하고 글자만 봄)
+SIGNUP_ERROR_SELECTOR = (".err, .error, .errors, .error-msg, .error-message, .invalid-feedback, .field-error, .form-error, "
+                         "[class*=error], [role=alert]")
+# 오류 칸을 못 찾았을 때 새로 나타난 문구 중 '입력 검증 실패'로 볼 글자(가입 폼이 그대로 보일 때만 적용)
+VALIDATION_WORDS_RE = (r"(입력|선택|확인|동의|완료|작성|기재)\s*해\s*주세요|(입력|선택)하세요|올바른|형식이|자리를|일치하지"
+                       r"|is required|please (enter|select|fill|check)")
 # ────────────────────────────────
 
 CLICKABLE_SELECTOR = (
@@ -412,6 +434,21 @@ FILL_FORM_JS = r"""
   const pwCount = f.querySelectorAll('input[type=password]').length;
   // [v2] smart: 비밀번호 칸이 없어도 이름·전화·이메일 칸을 알아보고 맞는 값을 넣음 / natural: 미리 선택·입력된 값은 그대로 둠
   const smart = !!(opt && opt.smart), natural = !!(opt && opt.natural);
+  // [v14] skipHidden: 숨겨진 칸(hidden 속성·display:none 묶음 안, 크기 0)은 사람처럼 건너뜀
+  //       꾸민 체크박스·라디오·select는 원래 칸을 숨겨 두므로 자기 자신은 보지 않고 감싼 묶음만 봄
+  const skipHidden = !(opt && opt.skipHidden === false);
+  const hiddenBox = (el) => {
+    const tt = (el.type || '').toLowerCase();
+    if (!['checkbox', 'radio'].includes(tt) && el.tagName !== 'SELECT') {
+      const st = getComputedStyle(el), r = el.getBoundingClientRect();
+      if (st.display === 'none' || st.visibility === 'hidden' || !r.width || !r.height) return true;
+    }
+    for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
+      if (e.hidden || getComputedStyle(e).display === 'none') return true;
+      if (e === f) break;
+    }
+    return false;
+  };
   const sem = pwCount || smart;
   const telLike = (el) => /tel/i.test(el.getAttribute('inputmode') || '') || /(^|\s)tel/i.test(el.getAttribute('autocomplete') || '');
   let hasPw = false, ambiguous = false;
@@ -431,10 +468,14 @@ FILL_FORM_JS = r"""
                       || /[a-z](Id|ID)\b/.test(h);
   const isName = (h) => /이름|성명|닉네임|별명|nickname|full ?name|(^|[^a-z])name([^a-z]|$)/i.test(h);
   const isTel = (h) => /전화|휴대폰|핸드폰|연락처|phone|mobile|tel/i.test(h);
+  // [v14] 인증번호 칸: '이메일 인증번호'처럼 이메일 글자가 섞여도 이메일 칸으로 보지 않음(값은 인증창 검사에서 넣음)
+  const isCode = (el, h) => /one-time-code/i.test(el.getAttribute('autocomplete') || '')
+    || /인증\s*(번호|코드)|보안\s*코드|확인\s*코드|(^|[^a-z])otp|one[-_ ]?time|verification|verify[-_ ]?code|auth[-_ ]?(code|num)|sms[-_ ]?code/i.test(h);
   const pick = (key) => { used[key] = acct[key]; return acct[key]; };
   for (const el of f.querySelectorAll('input, textarea, select')) {
     if (el.disabled || el.readOnly) continue;
     const t = (el.type || '').toLowerCase();
+    if (skipHidden && t !== 'hidden' && hiddenBox(el)) continue;   // [v14] 숨은 칸은 건너뜀
     // 기본 setter로 값 넣기: el.value = v 만 쓰면 React 같은 화면 프레임워크가 입력을 알아채지 못함
     const set = (v) => {
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -446,6 +487,7 @@ FILL_FORM_JS = r"""
     // keep: 체험 계정처럼 이미 채워진 칸은 그대로 두고 빈 칸·체크박스만 채움
     if (keep && !['checkbox','radio'].includes(t) && el.tagName !== 'SELECT' && el.value) continue;
     const h = hintOf(el);
+    if (!['password', 'email', 'checkbox', 'radio'].includes(t) && el.tagName !== 'SELECT' && isCode(el, h)) continue;   // [v14] 인증번호 칸은 비워 둠
     if (t === 'password') { hasPw = true; set(pick('password')); }
     else if (t === 'email') set(pick('email'));
     else if (t === 'tel') set(pick('phone'));
@@ -458,10 +500,10 @@ FILL_FORM_JS = r"""
       el.checked = true; el.dispatchEvent(new Event('change', {bubbles:true}));
     }
     else if (t === 'radio') {
-      if (natural) {   // 묶음에서 이미 선택된 것이 있으면 그대로, 없으면 첫 번째 것만 선택
-        const group = el.name ? [...f.querySelectorAll('input[type=radio]')].filter(r => r.name === el.name) : [el];
-        if (group.some(r => r.checked) || group.find(r => !r.disabled) !== el) continue;
-      }
+      // [v14] 모드와 상관없이: 묶음에서 이미 선택된 것이 있으면 그대로, 없으면 보이는 첫 번째 것만 선택
+      //       (예전에는 모두 차례로 체크해 마지막 보기가 남음 → '개인/기업 회원' 중 '기업'이 골라져 숨은 필수 칸 때문에 가입 실패)
+      const group = el.name ? [...f.querySelectorAll('input[type=radio]')].filter(r => r.name === el.name) : [el];
+      if (group.some(r => r.checked) || group.find(r => !r.disabled && !(skipHidden && hiddenBox(r))) !== el) continue;
       el.checked = true; el.dispatchEvent(new Event('change', {bubbles:true}));
     }
     else if (el.tagName === 'SELECT') {
@@ -2295,7 +2337,8 @@ class FileTester:
 
     # ── 3단계: 폼(로그인/회원가입/검색 등) 테스트 ──
     def _fill_form(self, idx, mode=None, acct=None, keep=False, opt=None):
-        return self.page.evaluate(FILL_FORM_JS, [idx, acct or TEST_ACCOUNT, mode or LOGIN_KEY_ORDER[0], keep, opt or {}])
+        return self.page.evaluate(FILL_FORM_JS, [idx, acct or TEST_ACCOUNT, mode or LOGIN_KEY_ORDER[0], keep,
+                                                 {"skipHidden": FILL_SKIP_HIDDEN, **(opt or {})}])
 
     def _press(self, selector):
         self.page.locator(selector).first.click(timeout=2000)
@@ -3188,6 +3231,56 @@ class FileTester:
       .slice(0, 3); }
     """
 
+    # [v14] 가입 제출 전에 가입 폼(또는 <form> 없는 입력 묶음)에 번호표(data-qa-signup)를 붙여 둠
+    MARK_SIGNUP_JS = r"""
+    (i) => { document.querySelectorAll('[data-qa-signup]').forEach(e => e.removeAttribute('data-qa-signup'));
+      const f = i >= 0 ? document.querySelectorAll('form')[i] : document.querySelector('[data-qa-root]');
+      if (f) f.setAttribute('data-qa-signup', '1'); return !!f; }
+    """
+
+    # [v14] 가입 폼이 아직 보이면 그 안의 오류 문구 목록, 가입 폼이 사라졌으면(완료 화면 등) null
+    SIGNUP_STUCK_JS = r"""
+    ([errSel]) => {
+      const f = document.querySelector('[data-qa-signup]');
+      if (!f) return null;
+      const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+      if (!vis(f)) return null;
+      const out = [];
+      let list = []; try { list = [...f.querySelectorAll(errSel)]; } catch (e) {}
+      for (const e of list) {
+        if (!vis(e) || e.querySelector('input, select, textarea, button')) continue;
+        const t = (e.innerText || '').trim().replace(/\s+/g, ' ');
+        if (t && t.length <= 120 && !out.includes(t)) out.push(t);
+      }
+      return { errs: out.slice(0, 5) };
+    }
+    """
+
+    def _signup_errors(self):
+        """[v14] 가입 폼 안에 지금 보이는 오류 문구(가입 폼이 사라졌으면 None)"""
+        try:
+            st = self.page.evaluate(self.SIGNUP_STUCK_JS, [SIGNUP_ERROR_SELECTOR])
+        except PWError:
+            return None
+        return None if st is None else st["errs"]
+
+    def _signup_stuck(self, before, new_text):
+        """
+        [v14] 가입 제출 뒤 가입이 입력 검증에 막혔는지. 막힌 이유 문구를 돌려주고, 아니면 ''.
+        가입 폼이 사라졌으면(완료 화면으로 바뀜) 막히지 않은 것으로 봄. 제출 전부터 있던 오류 문구는 제외.
+        """
+        errs = self._signup_errors()
+        if errs is None:
+            return ""
+        fresh = [e for e in errs if e not in (before or [])]
+        if fresh:
+            return fresh[0][:60]
+        for t in new_text:
+            if re.search(VALIDATION_WORDS_RE, t, re.I):
+                return t[:60]
+        return ""
+
     def _login_chain(self, verified):
         """연속 검사 본체. 로그인 단계까지 갔으면 None, 못 갔으면 그 이유를 돌려줌"""
         # [v2] 버튼을 눌러야 나타나는 로그인 창·'비회원' 인증 탭은 연속 검사에 쓰지 않음(각각 따로 검사)
@@ -3222,6 +3315,13 @@ class FileTester:
                     f" → {('같은 화면' if s['url'] == l['url'] else '주소 끝에 ' + repr(self.route_name(l['url'])) + ' 붙여 이동')}"
                     f" → {l['kind']}({l.get('disp', l['name'])})에 같은 계정으로 로그인")
             where = f"{s['where']} → {l['where']}"
+            signup_err_before = None
+            if SIGNUP_STUCK_CHECK:   # [v14] 가입 폼 표시 + 제출 전 오류 문구(제출 뒤 '새로 생긴' 오류만 보기 위함)
+                try:
+                    if self.page.evaluate(self.MARK_SIGNUP_JS, s["idx"]):
+                        signup_err_before = self._signup_errors() or []
+                except PWError:
+                    pass
             self.events = []
             info, changed, new_text, _ = self._submit_form(s["idx"], precheck=True, where=where, flow=flow,
                                                            post_auth=True, fill_opt=smart)
@@ -3241,6 +3341,16 @@ class FileTester:
                           + (f"(입력 규칙에 막힌 칸: {', '.join(bad)})" if bad else ""))
             if fail:
                 return f"자동 회원가입 실패 문구 '{fail}'"
+            if SIGNUP_STUCK_CHECK and not dup and signup_err_before is not None:
+                # [v14] FAIL_WORDS에 없는 검증 문구('~을 입력해 주세요')로 가입이 막혔는데 로그인으로 넘어가
+                #       '회원가입한 계정으로 로그인 실패'로 적던 오탐 → 가입 단계에서 멈추고 이유를 적음
+                stuck = self._signup_stuck(signup_err_before, new_text)
+                if stuck:
+                    self.add("주의", s["where"],
+                             f"자동 회원가입이 입력 검증에 막혀 계정이 만들어지지 않음: '{stuck}'"
+                             " — 테스트 값이 이 화면의 입력 규칙과 맞지 않거나, 선택 항목 기본값·숨은 필수 칸 때문일 수 있음",
+                             flow + f" → 가입 폼에서 '{stuck}' 문구가 나온 칸 확인 → 사람이 기본값 그대로 가입해도 막히는지 확인")
+                    return f"자동 회원가입이 입력 검증에 막힘 '{stuck}'"
             if self.page.evaluate(LOGIN_FORM_INDEX_JS, l["name"]) < 0:
                 self._logout_if_available()
             if self.page.evaluate(LOGIN_FORM_INDEX_JS, l["name"]) < 0:
