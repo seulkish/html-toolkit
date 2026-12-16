@@ -141,6 +141,12 @@ v14에서 바뀐 점
       오류 칸(.err·.error·role=alert 등)에 새 문구가 생기거나 '~해 주세요'류 검증 문구가 새로 나타나면 '가입 실패'로 보고 멈춤
       ('사업자등록번호 숫자 10자리를 입력해 주세요'처럼 FAIL_WORDS에 없는 문구라 가입이 된 줄 알고 로그인해,
        '회원가입한 계정으로 로그인 실패'(오류)로 적던 오탐 → 이제 '자동 회원가입이 입력 검증에 막힘'(주의)으로 적음)
+
+v15에서 바뀐 점
+    - 중복 가입 인식(DUP_FROM_PRECHECK): '중복 확인' 버튼을 먼저 눌러 뜬 '이미 가입된 이메일입니다'도 중복 가입으로 인정
+      (제출 전 화면 글자를 중복 확인 뒤에 저장하므로 제출 뒤 같은 문구가 '새 글자'로 잡히지 않아 중복을 못 알아보고,
+       가입 막힘 판정은 중복 확인 전 오류 칸과 비교해 같은 문구를 '자동 회원가입이 입력 검증에 막힘'(주의)으로 적던 오탐.
+       이제 가입 폼 오류 칸·화면 글자에 남은 중복 문구도 확인해, 같은 검사 앞 단계에서 이미 가입된 계정이면 로그인 단계로 넘어감)
 """
 
 import calendar
@@ -321,6 +327,8 @@ SIGNUP_ERROR_SELECTOR = (".err, .error, .errors, .error-msg, .error-message, .in
 # 오류 칸을 못 찾았을 때 새로 나타난 문구 중 '입력 검증 실패'로 볼 글자(가입 폼이 그대로 보일 때만 적용)
 VALIDATION_WORDS_RE = (r"(입력|선택|확인|동의|완료|작성|기재)\s*해\s*주세요|(입력|선택)하세요|올바른|형식이|자리를|일치하지"
                        r"|is required|please (enter|select|fill|check)")
+# ── v15 추가 설정 ──
+DUP_FROM_PRECHECK = True     # '중복 확인' 버튼이 먼저 띄운 '이미 가입' 문구도 중복 가입으로 인정(가입 폼 오류 칸·화면 글자에서 다시 확인)
 # ────────────────────────────────
 
 CLICKABLE_SELECTOR = (
@@ -3331,6 +3339,17 @@ class FileTester:
             rest = self.flush_errors(where, flow)
             dialogs = [v for k, v in rest if k == "dialog"]
             dup = self._duplicate_message(new_text, dialogs)   # 앞 단계에서 이미 가입됨 → 로그인으로 진행
+            if not dup and DUP_FROM_PRECHECK:
+                # [v15] '중복 확인' 버튼(precheck)이 먼저 띄운 '이미 가입된 이메일입니다'는 제출 전 화면 글자(before_text)에
+                #       이미 들어 있어 제출 뒤 같은 문구가 다시 떠도 '새 글자'(new_text)로 잡히지 않음 → 중복 가입을 못 알아보고
+                #       아래 가입 막힘 판정이 같은 문구를 '입력 검증에 막힘'(주의)으로 적던 오탐.
+                #       가입 폼 오류 칸·지금 화면 글자에 남은 중복 문구도 확인해 중복이면 로그인 단계로 넘어감
+                dup = self._duplicate_message(self._signup_errors() or [], [])
+                if not dup and info and info.get("precheck"):
+                    try:
+                        dup = self._duplicate_message(self.page.evaluate(TEXT_LINES_JS), [])
+                    except PWError:
+                        pass
             fail = "" if dup else self._fail_message(new_text, dialogs)
             silent = ""   # 가입에 반응이 없었을 때의 설명. 이미 가입돼 조용히 무시했을 수도 있어 로그인은 해 봄
             if not (changed or rest):
