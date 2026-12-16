@@ -147,6 +147,18 @@ v15에서 바뀐 점
       (제출 전 화면 글자를 중복 확인 뒤에 저장하므로 제출 뒤 같은 문구가 '새 글자'로 잡히지 않아 중복을 못 알아보고,
        가입 막힘 판정은 중복 확인 전 오류 칸과 비교해 같은 문구를 '자동 회원가입이 입력 검증에 막힘'(주의)으로 적던 오탐.
        이제 가입 폼 오류 칸·화면 글자에 남은 중복 문구도 확인해, 같은 검사 앞 단계에서 이미 가입된 계정이면 로그인 단계로 넘어감)
+
+v16에서 바뀐 점
+    - 클릭 시간 초과 원인 구분(classify_click_error): '가려짐·숨김·비활성·움직임·사라짐' 문구가 없어
+      모두 '클릭 대기 시간 초과(원인 미확인)'로 적던 경우를 Playwright 콜 로그의 진행 단계로 나눔
+      · 'waiting for locator'만 있고 'locator resolved to'가 없음 → 클릭 직전에 화면이 다시 그려져
+        번호표(data-qa-id)가 사라짐(주의). 지금 다시 찾아지는지(잠깐 다시 그려짐 / 화면이 통째로 바뀜)도 덧붙임
+      · 'click action done' 뒤 'waiting for scheduled navigations to finish'에서 멈춤 → 클릭 뒤 페이지 이동이
+        2초 안에 끝나지 않음(주의). 지금 주소를 덧붙임
+      · 'performing click action' 뒤 'click action done'이 없음 → 클릭 처리 코드가 끝나지 않아 화면이 멈춤(경고)
+      · 그래도 모르면 '원인 미확인 — 마지막 진행 단계: …'처럼 콜 로그의 마지막 단계를 적음
+    - 'locator resolved to <요소 HTML>' 줄은 원인 낱말 검사에서 뺌
+      (요소의 class="disabled"·onclick 글자 등이 '비활성'·'사라짐' 원인으로 잘못 잡히지 않도록)
 """
 
 import calendar
@@ -1585,29 +1597,54 @@ def extract_auth_code(texts, strict=False):
     return "", False
 
 
+# [v16] 클릭 시간 초과 원인별 메시지(_click_error에서 현재 상태를 덧붙일 때 이 값으로 구분)
+CLICK_VANISHED_MSG = ("클릭할 요소를 찾지 못함: 클릭 직전에 화면이 다시 그려져 요소가 바뀌었거나 사라짐"
+                      "(검수기가 붙인 번호표 data-qa-id가 없어짐)")
+CLICK_NAV_MSG = "클릭은 됐지만 이어진 페이지 이동이 2초 안에 끝나지 않음"
+CLICK_BUSY_MSG = "클릭 처리 코드가 2초 넘게 끝나지 않아 화면이 멈춤(무한 반복·무거운 계산·동기 대기 가능성)"
+
+
 def classify_click_error(full_msg):
     """
     Playwright 예외 전문(콜 로그 포함)에서 실제 원인을 찾아 (구분, 내용)으로 돌려줌.
     첫 줄만 보면 'Timeout 2000ms exceeded'만 남아 원인을 알 수 없으므로 전체를 검사.
+    [v16] 'locator resolved to <요소 HTML>' 줄은 요소의 속성 글자(class="disabled" 등)가 원인 낱말로 잘못 잡히지 않도록 빼고 봄.
+          '가려짐·숨김·비활성·움직임·사라짐' 문구가 없는 시간 초과도 콜 로그의 진행 단계로 원인을 구분:
+          ① 요소를 끝내 찾지 못함(화면이 다시 그려져 번호표가 사라짐) ② 클릭 뒤 페이지 이동 대기
+          ③ 클릭 처리 코드가 끝나지 않음. 그래도 모르면 마지막 진행 단계를 메시지에 붙임
     """
+    lines = full_msg.split("\n")
+    log = "\n".join(x for x in lines if "locator resolved to" not in x)
     m = re.search(r"(<[^>\n]{1,200}>)[^\n]*intercepts pointer events", full_msg)
     if m:
         return "주의", f"다른 요소에 가려져 클릭 불가(가리는 요소: {m.group(1)})"
-    if "intercepts pointer events" in full_msg:
+    if "intercepts pointer events" in log:
         return "주의", "다른 요소에 가려져 클릭 불가"
-    if "outside of the viewport" in full_msg:
+    if "outside of the viewport" in log:
         return "주의", "요소가 화면 밖에 있어 클릭 불가"
-    if "not visible" in full_msg:
+    if "not visible" in log:
         return "주의", "요소가 보이지 않아 클릭 불가(숨김 상태)"
-    if "not enabled" in full_msg or "disabled" in full_msg:
+    if "not enabled" in log or "disabled" in log:
         return "주의", "요소가 비활성 상태라 클릭 불가"
-    if "not stable" in full_msg:
+    if "not stable" in log:
         return "주의", "요소가 계속 움직여(애니메이션) 클릭 불가"
-    if "not attached" in full_msg or "detached" in full_msg:
+    if "not attached" in log or "detached" in log:
         return "주의", "클릭 직전에 요소가 화면에서 사라짐"
-    first = full_msg.split("\n")[0]
+    first = lines[0]
+    # [v16] ① 'waiting for locator(...)'만 있고 'locator resolved to'가 없음 = 끝까지 요소를 찾지 못함
+    if "waiting for locator" in log and "locator resolved to" not in full_msg:
+        return "주의", (CLICK_VANISHED_MSG + " — 화면을 늦게 다시 그리는 코드(hashchange·setTimeout·비동기 렌더링)나"
+                        " 마우스를 올리면 다시 그려지는 화면인지 확인")
+    # [v16] ② 클릭은 끝났고('click action done') 그 뒤 페이지 이동이 끝나길 기다리다 시간 초과
+    if "waiting for scheduled navigations" in log and "navigations have finished" not in log:
+        return "주의", CLICK_NAV_MSG + " — 이동하는 화면이 느리게 열리거나 멈추는지 확인"
+    # [v16] ③ 마우스 클릭은 보냈는데('performing click action') 끝났다는 기록('click action done')이 없음
+    if "performing click action" in log and "click action done" not in log:
+        return "경고", CLICK_BUSY_MSG + " — 해당 버튼의 클릭 처리 코드 확인"
     if "Timeout" in first:
-        return "경고", "클릭 대기 시간 초과(원인 미확인)"
+        steps = [x.strip(" -") for x in log.split("\n")[1:] if x.strip().startswith("-")]
+        last = f" — 마지막 진행 단계: '{steps[-1][:60]}'" if steps else ""
+        return "경고", f"클릭 대기 시간 초과(원인 미확인{last})"
     return "오류", f"클릭 실패: {first[:80]}"
 
 
@@ -2011,6 +2048,20 @@ class FileTester:
         """클릭 예외를 기록. 가려짐이면 가리는 요소의 정체와 '코드로 누르면 동작하는지'까지 적음"""
         text = str(e)
         level, msg = classify_click_error(text)
+        if msg.startswith(CLICK_VANISHED_MSG):
+            # [v16] 지금 다시 찾아봄: 같은 번호표가 있으면 잠깐 다시 그려졌다 돌아온 것, 없으면 화면이 통째로 바뀐 것
+            try:
+                now = self.page.locator(selector).count()
+            except PWError:
+                now = -1
+            msg += {0: " · 지금도 같은 요소가 없음(화면이 통째로 다시 그려졌거나 다른 화면으로 바뀜)",
+                    -1: ""}.get(now, " · 지금은 다시 찾아짐(클릭하는 순간에만 잠깐 다시 그려짐)")
+        elif msg.startswith(CLICK_NAV_MSG):
+            try:
+                u = self.page.url
+                msg += f" · 시간 초과 시점 주소: {self.route_name(u) if self.same_file(u) else u[:80]}"
+            except PWError:
+                pass
         if "intercepts pointer events" in text:
             info = getattr(e, "info", None) or self._cover_at(selector)
             probe = self._probe_js_click(selector)
